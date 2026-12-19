@@ -62,6 +62,51 @@ class Fixture extends Session {
 
 void main() {
   testWidgets(
+    'LOOP note editor validates the release and targets the original attack',
+    (tester) async {
+      final session = Fixture();
+      session.music['mode'] = 'loop';
+      session.music['loop_ticks'] = 96;
+      session.info['loop_notes'] = [
+        <String, dynamic>{
+          'layer': 1,
+          'event': 7,
+          'release': 8,
+          'tick': 12,
+          'duration': 30,
+          'velocity': 85,
+          'note': 60,
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
+      );
+      final note = find.byTooltip('Do4 · tick 12 · 30 ticks · vel. 85');
+      await tester.ensureVisible(note);
+      await tester.pumpAndSettle();
+      await tester.tap(note);
+      await tester.pumpAndSettle();
+      final duration = find.byType(TextFormField).at(2);
+      await tester.enterText(duration, '84');
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+      expect(session.last, isNull);
+      expect(find.textContaining('antes del tick'), findsOneWidget);
+      await tester.enterText(duration, '48');
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+      expect(session.last, {
+        'op': 'note',
+        'event': 7,
+        'layer': 1,
+        'tick': 12,
+        'note': 60,
+        'duration': 48,
+        'velocity': 85,
+      });
+    },
+  );
+  testWidgets(
     'same instrument on two layers: keep the selected layer for SONG and STEP',
     (tester) async {
       final session = Fixture();

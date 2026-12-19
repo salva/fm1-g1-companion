@@ -28,6 +28,10 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   o quitar la parte. Solo prevalece sobre SONG y este sobre Silencio.
 * **Mezcla**: cambia instrumento, transposición, volumen, K1–4, envolvente,
   LFO o efectos. Para introducir acordes, selecciona STEP, paso y posición.
+* **LOOP**: elige una capa y baja a Secuenciador. Pulsa una barra para
+  cambiar altura, inicio, duración o velocidad, o para borrarla. Pulsa
+  un hueco para añadir una nota. Los ataques naranjas carecen de un final
+  inequívoco y se conservan sin edición individual.
 * **Escucha**: se renderiza la revisión actual antes de reproducirla.
   Los cambios detienen la escucha. El menú de exportación genera MIDI o WAV.
 * **Revisiones**: cada apertura crea una sesión privada persistente en

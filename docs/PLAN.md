@@ -59,6 +59,11 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   con el proyecto real. Falta validar de extremo a extremo los diálogos
   nativos y el flujo de captura desde la GUI en equipos diferentes.
 
+* P5/P7 · Editor gráfico de notas LOOP por capa. En la copia real, 46 de
+  56 ataques tienen liberación inequívoca. Insertar una nota produjo ocho
+  ataques en SONG; al quitarla se recuperaron el JSON equivalente y los
+  archivos MIDI y WAV idénticos a los originales.
+
 ## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
 
 1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.

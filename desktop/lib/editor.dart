@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
+import 'roll.dart';
 
 const inks = [
   Color(0xff08786a),
@@ -343,6 +344,17 @@ class _EditorState extends State<Editor> {
         ),
         dial('Swing', m['swing'], (v) => sequence('swing', v)),
       ]),
+      if (m['mode'] == 'loop' && layer != null)
+        Roll(
+          layer: layer['id'],
+          ticks: m['loop_ticks'],
+          ink: inks[selected % inks.length],
+          change: change,
+          notes: (s.info['loop_notes'] as List)
+              .cast<Json>()
+              .where((n) => n['layer'] == layer['id'])
+              .toList(),
+        ),
       if (m['mode'] == 'step') ...[
         strip([
           selectNumber('Compases', m['bars'], [
