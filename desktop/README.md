@@ -16,8 +16,10 @@ Puedes pasar la ruta de un proyecto JSON, una copia ZIP o una imagen BIN
 como argumento. Conserva todo el directorio `bundle`: incluye `fm1-h1`
 y el motor H1. Recompila el paquete después de cada cambio del núcleo.
 
-* **Descargar FM-1**: selecciona el puerto G1 y una carpeta. Se guarda
-  un ZIP antes de convertir la canción a JSON. Puedes cancelar la lectura.
+* **Descargar del FM-1**: selecciona el puerto para consultar el firmware.
+  Elige sólo copia o copia + proyecto y una carpeta. Se vuelve a verificar
+  el ZIP en disco antes de convertir la canción a JSON. Puedes cancelar
+  la lectura y decidir al final si quieres abrir el resultado.
 * **Biblioteca y copias** (icono junto a Abrir): añade copias ZIP o BIN
   a una colección y abre la carpeta raíz para consultar todas sus versiones.
   Puedes verificar una copia suelta o simular en memoria la restauración
@@ -34,7 +36,7 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   compartidas. Cada posición admite una capa o el instrumento actual.
   Cambiar de pestaña no cambia el patrón activo. Para editar el otro
   patrón, pulsa «Activar … para editar».
-* **Notas · LOOP**: elige una capa y pulsa una barra para
+* **Notas · LOOP**: elige una capa y pulsa una nota o su barra de velocidad para
   cambiar altura, inicio, duración o velocidad, o para borrarla. Pulsa
   un hueco para añadir una nota. Los ataques naranjas carecen de un final
   inequívoco y se conservan sin edición individual.

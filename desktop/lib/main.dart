@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import 'session.dart';
 import 'editor.dart';
 import 'library.dart';
+import 'capture.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -32,6 +33,7 @@ class Studio extends StatefulWidget {
 class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Session? session;
   Process? player, transfer;
+  CaptureJob? job;
   bool busy = false;
   double? progress;
   @override
@@ -45,8 +47,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    if (job != null) {
+      message(
+        'Espera a que termine la descarga o cancela la lectura antes de cerrar.',
+      );
+      return AppExitResponse.cancel;
+    }
     stop();
-    transfer?.kill(ProcessSignal.sigint);
     return AppExitResponse.exit;
   }
 
@@ -84,6 +91,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       if (mounted) {
         setState(() {
           busy = false;
+          job = null;
           transfer = null;
           progress = null;
         });
@@ -121,7 +129,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> capture() async {
     final ports = (jsonDecode(await run(['ports'])) as List)
         .cast<String>()
-        .where((s) => s.contains('FM-1'))
         .toList();
     if (ports.isEmpty) {
       throw Exception(
@@ -143,18 +150,115 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       ),
     );
     if (port == null) return;
-    final folder = await getDirectoryPath(
-      confirmButtonText: 'Guardar ZIP y proyecto aquí',
+    if (ports.where((p) => p == port).length != 1) {
+      throw Exception('Puertos indistinguibles. Conecta un solo FM-1.');
+    }
+    final info = jsonDecode(await run(['info', '--port', port]));
+    if (!mounted) return;
+    final compatible =
+        info['flash_read'] == true &&
+        info['protocol'] == 1 &&
+        info['size'] == 1048576 &&
+        info['page_size'] == 256;
+    final withProject = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('FM-1 → Este equipo'),
+        content: SingleChildScrollView(
+          child: Text(
+            [
+              port,
+              '${info["firmware"]} · ${info["version"] ?? "Versión desconocida"} · Mapa ${info["map"] ?? "desconocido"}',
+              if (compatible)
+                'Sólo lectura · 1 MiB. Detén la interpretación y espera al autoguardado. Se lee lo guardado; no podemos confirmar cambios en memoria.'
+              else
+                'Sin lectura completa compatible. Conserva la imagen original antes de cambiar el firmware.',
+            ].join('\n\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancelar'),
+          ),
+          if (compatible) ...[
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Sólo copia'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Copia + proyecto'),
+            ),
+          ],
+        ],
+      ),
     );
-    if (folder == null) return;
+    if (withProject == null) return;
+    final folder = await getDirectoryPath(
+      confirmButtonText: withProject
+          ? 'Guardar ZIP y proyecto aquí'
+          : 'Guardar ZIP aquí',
+    );
+    if (folder == null || !mounted) return;
     final base = '$folder/FM-1-${DateTime.now().millisecondsSinceEpoch}';
-    final p = await Process.start(cli, [
-      'capture',
-      '$base.zip',
-      '$base.json',
-      '--port',
-      port,
-    ]);
+    final task = CaptureJob(base, withProject);
+    setState(() => job = task);
+    await task.execute(
+      download: () => download(task, port),
+      refresh: () {
+        if (mounted) setState(() {});
+      },
+    );
+    final exists = await File(task.zip).exists();
+    if (!mounted) return;
+    setState(() {
+      job = null;
+      transfer = null;
+      progress = null;
+    });
+    final open = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(
+          task.verified
+              ? 'Copia verificada'
+              : exists
+              ? 'Verificación pendiente'
+              : 'No hay copia nueva',
+        ),
+        content: SingleChildScrollView(
+          child: SelectableText(
+            [
+              if (exists) task.zip,
+              if (task.ready)
+                'Proyecto verificado: ${task.json}'
+              else if (task.verified && withProject)
+                task.omitProject ? 'Proyecto omitido.' : 'Proyecto sin confirmar. Puedes abrir el ZIP sin volver a descargar.',
+              if (task.failure != null) task.failure!,
+              if (exists && !task.verified)
+                'Comprueba el archivo desde Biblioteca antes de usarlo.',
+            ].join('\n\n'),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cerrar'),
+          ),
+          if (task.verified)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(task.ready ? 'Abrir proyecto' : 'Abrir ZIP'),
+            ),
+        ],
+      ),
+    );
+    if (open == true) await load(task.ready ? task.json : task.zip);
+  }
+
+  Future<void> download(CaptureJob task, String port) async {
+    final p = await Process.start(cli, ['dump', task.zip, '--port', port]);
     setState(() {
       transfer = p;
       progress = 0;
@@ -165,15 +269,27 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         in p.stderr.transform(utf8.decoder).transform(const LineSplitter())) {
       final match = RegExp(r'^(\d+) KiB /').firstMatch(line);
       if (match != null) {
-        if (mounted) setState(() => progress = int.parse(match[1]!) / 1024);
+        if (mounted) {
+          setState(() {
+            progress = int.parse(match[1]!) / 1024;
+            if (progress == 1 && task.stage == CaptureStage.reading) {
+              task.stage = CaptureStage.publishing;
+            }
+          });
+        }
       } else {
         errors.writeln(line);
       }
     }
     await output;
-    if (await p.exitCode != 0) throw Exception(errors.toString().trim());
-    await load('$base.json');
-    message('Copia verificada: $base.zip');
+    final code = await p.exitCode;
+    if (mounted) {
+      setState(() {
+        transfer = null;
+        progress = null;
+      });
+    }
+    if (code != 0) throw Exception(errors.toString().trim());
   }
 
   Future<void> play() async {
@@ -344,12 +460,34 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 height: 3,
                 child: busy ? LinearProgressIndicator(value: progress) : null,
               ),
-              if (transfer != null)
-                TextButton(
-                  onPressed: () => transfer?.kill(ProcessSignal.sigint),
-                  child: Text(
-                    'Cancelar descarga · ${(progress! * 100).round()} %',
-                  ),
+              if (job case final task?)
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(task.stage.label),
+                    if (task.stage == CaptureStage.reading && transfer != null)
+                      TextButton(
+                        onPressed: () => setState(() {
+                          task.stage = CaptureStage.cancelling;
+                          task.omitProject = true;
+                          transfer?.kill(ProcessSignal.sigint);
+                        }),
+                        child: Text(
+                          'Cancelar lectura · ${((progress ?? 0) * 1024).round()} / 1024 KiB',
+                        ),
+                      ),
+                    if (task.withProject &&
+                        !task.omitProject &&
+                        [
+                          CaptureStage.publishing,
+                          CaptureStage.checking,
+                        ].contains(task.stage))
+                      TextButton(
+                        onPressed: () =>
+                            setState(() => task.omitProject = true),
+                        child: const Text('Omitir proyecto'),
+                      ),
+                  ],
                 ),
               if (s == null)
                 const Expanded(

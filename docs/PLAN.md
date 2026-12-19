@@ -66,6 +66,14 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
 
 ## Orden vigente · estudio y conservación
 
+Avance Linux: `27d4435` y `92d0162` incorporan las cuatro herramientas,
+inspector, K1–4, regla y velocidad, y conservan la página STEP al deshacer.
+Se comprobó la matriz real 5×10 a 1280×720. Pendientes las pruebas completas
+de accesibilidad y músico. U2 ya separa descarga, verificación, conversión y
+reapertura en Flutter; se ensayan fallos de cada fase con un sustituto de
+la CLI. Siguen pendientes los eventos tipados del proceso, arbitraje,
+recuperación duradera y pruebas de interrupción física.
+
 Las etapas P0–P7 de abajo son criterios técnicos, no la cola de trabajo.
 Estas entregas U siguen la [revisión independiente](STUDIO-REVIEW.md) y
 ordenan lo que falta desde `ffee74d`, sin volver a crear
