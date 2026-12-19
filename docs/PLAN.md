@@ -67,7 +67,8 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
 ## Orden vigente · estudio y conservación
 
 Las etapas P0–P7 de abajo son criterios técnicos, no la cola de trabajo.
-Estas entregas U ordenan lo que falta desde `ffee74d`, sin volver a crear
+Estas entregas U siguen la [revisión independiente](STUDIO-REVIEW.md) y
+ordenan lo que falta desde `ffee74d`, sin volver a crear
 las funciones operativas. Contratos: [casos](USE-CASES.md), [interfaz](UI.md),
 [arquitectura](ARCHITECTURE.md) y [riesgos anteriores](ADVERSARIAL-REVIEW.md).
 Cada U se puede integrar por partes. Conservar acceso a las operaciones
@@ -78,7 +79,7 @@ anteriores; no sustituir funciones por botones de maqueta.
 | U1 · P7 Linux, puente existente | Estudio adaptable, transporte y acceso a archivos persistentes, herramientas Arreglo/Notas/Pasos/Mezcla, capa compartida, inspector, modo independiente. UC01,18,21–33,39. | Navegar no crea revisión ni cambia modo. Probar dos capas homónimas, selección y edición de parte, patrón inactivo, vuelta tras deshacer, ventana estrecha y teclado. |
 | U2 · P3/P7, independiente de U1 | Trabajos tipados, permisos, origen y alcance, sólo copia o conversión, cierre y recuperación. UC02–08,41 y guía UC46. | Pruebas 1,6,7 sobre ZIP/JSON nativos. Fallos antes y después de publicar, padre caído con hijo vivo, pérdida de ACK, contención GUI/CLI/SYX y desconexión. Probar autoguardado en equipo de prueba. |
 | U3 · P4, tras U2 | Biblioteca, tomas y ramas persistentes, migración, importación, verificación, ficha y lotes. UC09–15,17,34–35,46 y metadatos de UC16. | Prueba 10 y parte de archivo de 4. Dos ventanas, migración interrumpida y repetida dos veces, reconstrucción sin duplicar, permisos y disco lleno. Cotejar imágenes y segundo soporte. |
-| U4 · P5, integración tras U1–3 | Editor detallado, máscaras, límites, navegación temporal, salida de audio y exportación con pérdidas visibles. UC16,18–38 en D. | Completar A/B y prueba 4. Pruebas 2,3,7–9 con MIDI independiente y banco C, reloj, cancelación tardía y A→B→A. No declarar paridad sin referencia. |
+| U4 · P5, integración tras U1–3 | Editor detallado, máscaras, límites, navegación temporal, salida de audio y exportación con pérdidas visibles. UC16,18–38 en D y C según destino de cada UC. | Completar A/B y prueba 4. Pruebas 2,3,7–9 con MIDI independiente y banco C, reloj, cancelación tardía y A→B→A. No declarar paridad sin referencia. |
 | U5 · P1/P7, ensayo ABI en paralelo a U2 | Validar ABI y motor reiniciable; verificar Windows/macOS y construir flujos móviles de UI M sobre U2–4. UC01–07,09–15,18–20,35–41,46. | Prueba 5, 100 ciclos por plataforma, hardware y accesibilidad reales. Marcar pendiente cada plataforma sin evidencia; no bloquear entregas Linux. |
 | U6 · P6, aislada | Mantener UC42 sólo en RAM; investigar UC43 tras U3–4. UC44–45 reservados, fuera de producto. | No hay paso de simulación a escritura. Sin identificación de unidad, permisos y recuperación demostrados en placa de prueba, detenerse en simulación. |
 
