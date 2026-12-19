@@ -91,8 +91,11 @@ def parse_loop(meta, blob):
     tracks = {}
     for (layer, part), events in sorted(groups.items()):
         name = f"Capa {layer} - " if layer else ""
-        if 1 <= part <= 128:
-            inst, algo = divmod(part - 1, 8)
+        if blob[4] == 2 and 1 <= part <= 144 and (part % 9 or part == 90):
+            inst, algo = divmod(part - 1, 9)
+            name += f"{INSTRUMENTS[inst]} {algo + 1}"
+        elif blob[4] == 1 and 128 <= part < 240:
+            inst, algo = divmod(part - 128, 8)
             name += f"{INSTRUMENTS[inst]} {algo + 1}"
         else:
             name += f"H1 ({part})"

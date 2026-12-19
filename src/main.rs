@@ -4,6 +4,7 @@ use fm1_h1::{
     archive::{extract, recover, Image},
     flash::Song,
     music,
+    project::{self, RenderInput},
 };
 use std::{
     fs::{self, File},
@@ -33,6 +34,29 @@ enum Command {
         #[arg(long, default_value = "FM-1")]
         port: String,
         output: PathBuf,
+    },
+    #[cfg(feature = "midir")]
+    /// Guardar un volcado privado y convertir la canción vigente a JSON.
+    Capture {
+        #[arg(long, default_value = "FM-1")]
+        port: String,
+        backup: PathBuf,
+        project: PathBuf,
+    },
+    /// Convertir la canción vigente de una imagen en un proyecto autónomo.
+    Project { source: PathBuf, output: PathBuf },
+    /// Crear una revisión de una capa de LOOP sin sobrescribir el proyecto.
+    Edit {
+        source: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        layer: u8,
+        #[arg(long, allow_hyphen_values = true, default_value_t = 0)]
+        transpose: i16,
+        #[arg(long, requires = "value")]
+        knob: Option<u8>,
+        #[arg(long, requires = "knob")]
+        value: Option<u8>,
     },
     /// Conservar la imagen y su manifiesto en un ZIP privado.
     Import { source: PathBuf, output: PathBuf },
@@ -179,19 +203,57 @@ fn publish(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<(
     Ok(())
 }
 
+fn save_project(path: &Path, doc: &serde_json::Value) -> Result<()> {
+    ensure!(
+        path.extension().is_some_and(|e| e == "json"),
+        "Destino esperado: .json"
+    );
+    RenderInput::build(doc)?;
+    publish(path, |file| {
+        serde_json::to_writer(file, doc)?;
+        Ok(())
+    })
+}
+
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Edit {
+        source,
+        output,
+        layer,
+        transpose,
+        knob,
+        value,
+    } = cli.command
+    {
+        ensure!(
+            transpose != 0 || knob.is_some(),
+            "Indica --transpose o --knob y --value"
+        );
+        return save_project(
+            &output,
+            &RenderInput::edit(&source, layer, transpose, knob.zip(value))?,
+        );
+    }
     if let Command::Library { action } = cli.command {
         return library(action);
     }
     let source = match &cli.command {
-        Command::Library { .. } => unreachable!(),
+        Command::Library { .. } | Command::Edit { .. } => unreachable!(),
         #[cfg(feature = "midir")]
-        Command::Info { port } | Command::Dump { port, .. } => {
+        Command::Info { port } | Command::Dump { port, .. } | Command::Capture { port, .. } => {
+            if let Command::Capture { project, .. } = &cli.command {
+                ensure!(
+                    project.extension().is_some_and(|e| e == "json") && !project.try_exists()?,
+                    "Se necesita un destino .json nuevo"
+                );
+            }
             let mut device = fm1_h1::g1::Device::open(port)?;
             let info = device.info()?;
             println!("{}", serde_json::to_string_pretty(&info)?);
-            if let Command::Dump { output, .. } = &cli.command {
+            if let Command::Dump { output, .. } | Command::Capture { backup: output, .. } =
+                &cli.command
+            {
                 ensure!(
                     output.extension().is_some_and(|e| e == "zip"),
                     "Destino esperado: .zip"
@@ -204,6 +266,12 @@ fn main() -> Result<()> {
                     })?;
                     image.import(file)
                 })?;
+                if let Command::Capture { project, .. } = &cli.command {
+                    Image::open(output)
+                        .and_then(|saved| project::convert(&saved))
+                        .and_then(|doc| save_project(project, &doc))
+                        .context("Copia guardada, pero no se pudo publicar el proyecto")?;
+                }
             }
             return Ok(());
         }
@@ -219,6 +287,7 @@ fn main() -> Result<()> {
         Command::Songs {
             action: Songs::List { source } | Songs::Extract { source, .. },
         }
+        | Command::Project { source, .. }
         | Command::Import { source, .. }
         | Command::Verify { source }
         | Command::Inspect { source }
@@ -226,12 +295,27 @@ fn main() -> Result<()> {
         | Command::Export { source, .. }
         | Command::Play { source } => source,
     };
-    let image = Image::open(source)?;
-    if image.manifest["source_sha256_matched"] != true && image.manifest["source"] != "G1 USB-MIDI"
-    {
-        eprintln!("Sin SHA-256 de origen: la integridad previa a la importación es desconocida.");
+    if matches!(
+        cli.command,
+        Command::Inspect { .. } | Command::Play { .. } | Command::Export { .. }
+    ) {
+        let input;
+        let image;
+        let is_project = source.extension().is_some_and(|e| e == "json");
+        let song = if is_project {
+            input = RenderInput::open(source)?;
+            input.song()?
+        } else {
+            image = Image::open(source)?;
+            warn_source(&image);
+            Song::parse(&image.bytes)?
+        };
+        return use_song(&cli.command, &song, is_project);
     }
+    let image = Image::open(source)?;
+    warn_source(&image);
     match cli.command {
+        Command::Project { output, .. } => save_project(&output, &project::convert(&image)?)?,
         Command::Songs {
             action: Songs::List { .. },
         } => {
@@ -261,31 +345,20 @@ fn main() -> Result<()> {
             );
             publish(&output, |file| image.import(file))?;
         }
-        Command::Credits | Command::Library { .. } => unreachable!(),
+        Command::Credits
+        | Command::Library { .. }
+        | Command::Edit { .. }
+        | Command::Inspect { .. }
+        | Command::Play { .. }
+        | Command::Export { .. } => unreachable!(),
         #[cfg(feature = "midir")]
-        Command::Info { .. } | Command::Dump { .. } => unreachable!(),
+        Command::Info { .. } | Command::Dump { .. } | Command::Capture { .. } => unreachable!(),
         Command::Verify { .. } => {
             ensure!(
                 image.checked,
                 "Falta una suma de referencia. Usa import para conservar la imagen"
             );
             println!("{}", serde_json::to_string_pretty(&image.manifest)?);
-        }
-        Command::Inspect { .. } => println!(
-            "{}",
-            serde_json::to_string_pretty(&Song::parse(&image.bytes)?.describe())?
-        ),
-        Command::Play { .. } => {
-            let mut wav = NamedTempFile::new()?;
-            music::wav(
-                &Song::parse(&image.bytes)?,
-                BufWriter::new(wav.as_file_mut()),
-            )?;
-            let status = std::process::Command::new("aplay")
-                .arg(wav.path())
-                .status()
-                .context("Se requiere aplay de alsa-utils")?;
-            ensure!(status.success(), "No se pudo reproducir el WAV");
         }
         Command::Extract { output, .. } => {
             ensure!(
@@ -301,20 +374,50 @@ fn main() -> Result<()> {
                 Ok(())
             })?;
         }
+    }
+    Ok(())
+}
+
+fn warn_source(image: &Image) {
+    if image.manifest["source_sha256_matched"] != true && image.manifest["source"] != "G1 USB-MIDI"
+    {
+        eprintln!("Sin SHA-256 de origen: la integridad previa a la importación es desconocida.");
+    }
+}
+
+fn use_song(command: &Command, song: &Song, is_project: bool) -> Result<()> {
+    match command {
+        Command::Inspect { .. } => println!(
+            "{}",
+            serde_json::to_string_pretty(&if is_project {
+                song.musical_info()
+            } else {
+                song.describe()
+            })?
+        ),
+        Command::Play { .. } => {
+            let mut wav = NamedTempFile::new()?;
+            music::wav(song, BufWriter::new(wav.as_file_mut()))?;
+            let status = std::process::Command::new("aplay")
+                .arg(wav.path())
+                .status()
+                .context("Se requiere aplay de alsa-utils")?;
+            ensure!(status.success(), "No se pudo reproducir el WAV");
+        }
         Command::Export { output, .. } => {
-            let song = Song::parse(&image.bytes)?;
-            publish(&output, |file| {
+            publish(output, |file| {
                 match output.extension().and_then(|e| e.to_str()) {
-                    Some("wav") => music::wav(&song, BufWriter::new(file)),
+                    Some("wav") => music::wav(song, BufWriter::new(file)),
                     Some("mid") => {
                         use std::io::Write;
-                        file.write_all(&music::midi(&song, true)?.0)?;
+                        file.write_all(&music::midi(song, true)?.0)?;
                         Ok(())
                     }
                     _ => bail!("Destino esperado: .mid o .wav"),
                 }
             })?;
         }
+        _ => unreachable!(),
     }
     Ok(())
 }

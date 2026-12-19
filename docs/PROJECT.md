@@ -1,0 +1,53 @@
+# Proyecto de canción `fm1-companion/song/1`
+
+JSON UTF‑8 abierto, sin dependencias de rutas, puertos ni servicios. Es un
+formato del Companion. El intercambio estándar de notas es **SMF tipo 1**,
+96 pulsos por negra; los canales se reutilizan tras 15 pistas y no contienen
+los sonidos de H1. El WAV es la mezcla estéreo a 44,1 kHz y 24 bits.
+
+## Contrato de lectura
+
+* `format`: identificador exacto indicado arriba. `source` identifica la
+  captura por SHA‑256 y los componentes `state` y `record` por offset y
+  secuencia. Es procedencia, no una referencia que deba abrirse.
+* `music`: modelo de la revisión. `tempo` en BPM, `meter` como
+  `[numerador, denominador]`, `ppq`, `loop_ticks`, `swing`, `tune` y `mode`
+  (`loop` o `step`). Los controles de síntesis usan unidades nativas H1.
+* `music.events`: lista de eventos en orden de origen, incluidos los
+  simultáneos. `tick` desde cero, `on` booleano, `note` y `velocity` MIDI.
+  La velocidad ON almacenada como cero en H1 se presenta como 127.
+  `layer` identifica una capa desde 1 (0: sin capa); `part` identifica
+  el sonido grabado, no una sección del arreglo. En H1LP v2, `part` es
+  `1 + 9 × índice de instrumento + índice de algoritmo`; 0 indica ausencia.
+* `music.layers`: capas ocupadas con `id`, `part`, etiqueta `instrument`
+  (nula si se desconoce), `knobs`, `adsr`, `lfo`, `attenuation`, `mute` y
+  `solo`. `layers_enabled` indica si se aplican. `instruments` describe
+  los 16 bancos globales por índice desde cero, su algoritmo seleccionado,
+  envolvente, LFO, efectos `[echo,time,space,tone]`, arpegiador y atenuación.
+* `steps` guarda las posiciones ocupadas (`step` y `slot` desde cero,
+  `note`, `velocity`, `part`, `layer`); `step_grid` conserva el selector
+  de rejilla. `arrangement.enabled` activa SONG. Cada entrada de `parts`
+  contiene los identificadores de capa de una vuelta. Las capas ausentes de
+  `known_layers` atraviesan todas las partes. La selección solo tiene prioridad.
+* `h1`: extensión de reproducción del perfil `H1@144e131`. `state` es el
+  cuerpo H1H1 v9 y `record` es H1LP v2 seguido de H1SG, como listas de
+  bytes originales, sin cabeceras de sectores. `sha256` cubre su
+  concatenación en ese orden. No incluye firmware, calibración ni el
+  resto de la flash. Los bytes conservan también ajustes de usuario:
+  no son necesarios para intercambiar solo notas mediante SMF.
+
+## Límites de la primera versión
+
+`edit` transpone los eventos ON y OFF de la capa indicada o cambia sus
+controles 1–4 (0–100), sobre LOOP con capas habilitadas. Cada salida es un
+archivo nuevo. El adaptador también admite en `music` tempo 40–240, altura
+y velocidad de eventos y atenuación de capa 0–100. Al modificar JSON a mano
+hay que mantener emparejados ON y OFF. La suma de la extensión protege los
+originales, no las ediciones ni la procedencia.
+
+Para renderizar, el Companion aplica los campos editables a copias en RAM,
+reinterpreta los componentes y exige igualdad con `music`. La lectura está
+limitada a 4 MiB. Cambios de estructura, longitud, número de eventos,
+resolución, capas adicionales y perfiles desconocidos quedan fuera del
+adaptador actual. STEP puede conservarse y consultarse, pero aún no se
+exporta ni reproduce. No se reconstruyen sectores de flash.

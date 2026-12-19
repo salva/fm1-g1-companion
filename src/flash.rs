@@ -8,14 +8,17 @@ const PAGE: usize = 256;
 const SLOT: usize = 5 * 4096;
 const SONG_SIZE: usize = 2352;
 
-fn instrument(part: u8) -> Option<String> {
+pub(crate) fn instrument(part: u8) -> Option<String> {
     const NAMES: [&str; 16] = [
         "COZY", "ORBIT", "KOI", "HAUNT", "TIDE", "PIP", "BONK", "URCHIN", "TWANG", "LAVA", "KNOT",
         "INK", "BARD", "TURBO", "TILT", "PLUNK",
     ];
     let index = part.checked_sub(1)?;
-    let name = NAMES.get(usize::from(index / 8))?;
-    Some(format!("{name} {}", index % 8 + 1))
+    let name = NAMES.get(usize::from(index / 9))?;
+    if index % 9 == 8 && *name != "LAVA" {
+        return None;
+    }
+    Some(format!("{name} {}", index % 9 + 1))
 }
 
 fn u16_at(b: &[u8], i: usize) -> u16 {
@@ -179,19 +182,10 @@ impl<'a> Inventory<'a> {
 
     fn song(&self) -> Result<Song<'a>> {
         let state = self.state.context("No hay estado A/B de H1 válido")?;
-        ensure!(
-            state.data.len() == 3344 && state.data.starts_with(b"H1H1\x09"),
-            "Estado no compatible: se requiere H1 v9"
-        );
-        ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
         let record = self
             .latest
             .context("No hay un registro H1LR válido en la flash")?;
-        Ok(Song {
-            state,
-            record,
-            split: components(record.data)?,
-        })
+        Song::validated(state, record)
     }
 }
 
@@ -202,7 +196,10 @@ pub struct Song<'a> {
 }
 
 fn components(d: &[u8]) -> Result<usize> {
-    ensure!(d.starts_with(b"H1LP\x02"), "Versión H1LP no compatible");
+    ensure!(
+        d.len() >= 12 && d.starts_with(b"H1LP\x02"),
+        "Versión H1LP no compatible"
+    );
     let count = u16_at(d, 6) as usize;
     let split = 12 + 8 * count;
     ensure!(
@@ -233,6 +230,34 @@ fn components(d: &[u8]) -> Result<usize> {
 }
 
 impl<'a> Song<'a> {
+    fn validated(state: Record<'a>, record: Record<'a>) -> Result<Self> {
+        ensure!(
+            state.data.len() == 3344 && state.data.starts_with(b"H1H1\x09"),
+            "Estado no compatible: se requiere H1 v9"
+        );
+        ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
+        Ok(Self {
+            state,
+            record,
+            split: components(record.data)?,
+        })
+    }
+
+    pub(crate) fn from_project(state: &'a [u8], record: &'a [u8]) -> Result<Self> {
+        Self::validated(
+            Record {
+                data: state,
+                offset: 0,
+                sequence: 0,
+            },
+            Record {
+                data: record,
+                offset: 0,
+                sequence: 0,
+            },
+        )
+    }
+
     pub fn parse(b: &'a [u8]) -> Result<Self> {
         Inventory::scan(b)?.song()
     }
@@ -313,7 +338,7 @@ impl<'a> Song<'a> {
         info
     }
 
-    fn musical_info(&self) -> Value {
+    pub fn musical_info(&self) -> Value {
         let (num, den) = self.meter();
         let layers = self
             .masks()

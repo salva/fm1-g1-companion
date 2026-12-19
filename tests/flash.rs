@@ -5,6 +5,7 @@ use fm1_h1::{
     music,
 };
 use midly::{MidiMessage, Smf, TrackEventKind};
+use serde_json::{json, Value};
 use std::{fs, io::Read, process::Command};
 
 fn state(b: &mut [u8], offset: usize, seq: u32, tempo: u8) {
@@ -50,6 +51,135 @@ fn fixture() -> Vec<u8> {
     state(&mut b, 0xfd000, 41, 90);
     record(&mut b, 0xc8000, 1);
     b
+}
+
+#[test]
+fn standalone_project_replays_original_and_applies_layer_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+    let ok = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    let mut b = fixture();
+    // Outside application data: must not end up in the project.
+    b[..512].fill(42);
+    fs::write(root.join("a.bin"), &b).unwrap();
+    ok(&["project", "a.bin", "track.json"]);
+    ok(&["export", "a.bin", "before.wav"]);
+    ok(&["export", "a.bin", "before.mid"]);
+    fs::remove_file(root.join("a.bin")).unwrap();
+    let read = |path: &str| fs::read(root.join(path)).unwrap();
+    let original = read("track.json");
+    let mut doc: Value = serde_json::from_slice(&original).unwrap();
+    assert_eq!(doc["music"]["arrangement"]["parts"], json!([[1], [2]]));
+    assert_eq!(doc["music"]["events"][2]["note"], 67);
+    assert_eq!(doc["h1"]["state"].as_array().unwrap().len(), 3344);
+    assert_eq!(doc["h1"]["record"].as_array().unwrap().len(), 2396);
+    assert!(!String::from_utf8_lossy(&original).contains(&"42,".repeat(128)));
+    ok(&["export", "track.json", "copy.wav"]);
+    ok(&["export", "track.json", "copy.mid"]);
+    assert_eq!(read("before.mid"), read("copy.mid"));
+    assert!(read("before.wav") == read("copy.wav"));
+    ok(&[
+        "edit",
+        "track.json",
+        "new.json",
+        "--layer",
+        "1",
+        "--transpose",
+        "-2",
+        "--knob",
+        "2",
+        "--value",
+        "63",
+    ]);
+    ok(&["export", "new.json", "new.mid"]);
+    ok(&["export", "new.json", "new.wav"]);
+    let bytes = read("new.mid");
+    let smf = Smf::parse(&bytes).unwrap();
+    let notes = smf
+        .tracks
+        .iter()
+        .flatten()
+        .filter_map(|ev| match ev.kind {
+            TrackEventKind::Midi {
+                message: MidiMessage::NoteOn { key, .. } | MidiMessage::NoteOff { key, .. },
+                ..
+            } => Some(key.as_int()),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(notes, [58, 58, 67, 67]);
+    assert!(read("before.wav") != read("new.wav"));
+    assert!(original == read("track.json"));
+    assert!(!run(&[
+        "edit",
+        "track.json",
+        "fail.json",
+        "--layer",
+        "2",
+        "--transpose",
+        "100"
+    ])
+    .status
+    .success());
+    assert!(!root.join("fail.json").exists());
+    doc["music"]["events"][0]["tick"] = json!(12);
+    fs::write(
+        root.join("incompatible.json"),
+        serde_json::to_vec(&doc).unwrap(),
+    )
+    .unwrap();
+    assert!(!run(&["export", "incompatible.json", "bad.mid"])
+        .status
+        .success());
+    assert!(!root.join("bad.mid").exists());
+}
+
+#[test]
+fn project_honors_song_precedence_and_rejects_bad_native_components() {
+    use fm1_h1::project::{convert, RenderInput};
+    let mut b = fixture();
+    let base = 0xc8100;
+    let sg = base + 44;
+    b[sg + 4] = 1; // STEP in H1SG, LOOP in H1State
+    b[sg + 12] = 61;
+    b[sg + 524] = 90;
+    b[sg + 1548] = 1;
+    b[sg + 2060] = 90;
+    b[sg + 2076] = 66;
+    b[sg + 2092] = 9;
+    let crc = hash(&b[base..base + 2396]);
+    b[base - 244..base - 240].copy_from_slice(&crc.to_le_bytes());
+    let mut image = Image {
+        bytes: b,
+        manifest: json!({"source":"G1 USB-MIDI","map":2,"base":"H1@144e131"}),
+        checked: true,
+    };
+    assert!(convert(&image).is_err());
+    image.manifest["map"] = json!(1);
+    let mut doc = convert(&image).unwrap();
+    assert_eq!(doc["music"]["layers"][0]["instrument"], "LAVA 9");
+    assert_eq!(doc["music"]["layers"][1]["instrument"], "URCHIN 3");
+    assert!(doc["music"]["layers"][2]["instrument"].is_null());
+    assert_eq!(doc["music"]["steps"][0]["note"], 60);
+    assert_eq!(doc["music"]["mode"], "step");
+    let input = RenderInput::build(&doc).unwrap();
+    assert!(music::midi(&input.song().unwrap(), true).is_err());
+    doc["h1"]["record"] = json!([72, 49, 76, 80, 2]);
+    assert!(RenderInput::build(&doc).is_err());
 }
 
 #[test]

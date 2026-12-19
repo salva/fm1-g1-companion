@@ -27,7 +27,14 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   colección. Ambas imágenes H1 y G1 muestran el mismo registro vigente
   y ningún histórico adicional. MIDI, WAV y componentes extraídos coinciden.
   Los casos de historial, corrupción y reconstrucción del catálogo se prueban
-  con `cargo test --locked --test flash`. Pendientes las revisiones editables.
+  con `cargo test --locked --test flash`.
+* P4a/P4b: `capture` en G1 y `project` sobre la imagen previa H1 producen
+  los mismos datos musicales. El [proyecto](PROJECT.md) reabierto genera
+  SMF y WAV idénticos a los extraídos de H1. En una copia de prueba, al
+  transponer una capa dos semitonos se modificaron sus 64 ataques en SONG
+  y sus liberaciones, manteniendo las otras pistas y la duración (40 s).
+  Cambiar solo el primer control de esa capa modificó el PCM. Esto comprueba
+  la conversión frente al motor local, no la fidelidad respecto a la placa.
 
 ## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
 

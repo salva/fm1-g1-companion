@@ -32,6 +32,33 @@ La función `midir` requiere ALSA en Linux (`pkg-config` y `libasound2-dev`
 en Debian/Ubuntu). Omitir `--features midir` para compilar solo las funciones
 offline.
 
+## Descargar y trabajar con la canción
+
+Con G1 detenido y después del autoguardado, `capture` guarda primero una
+copia privada de la flash y convierte la canción vigente a un
+[proyecto JSON autónomo](docs/PROJECT.md). Usa nombres nuevos en cada captura.
+
+```sh
+fm=./target/release/fm1-h1
+"$fm" capture backups/toma.zip backups/toma.json
+"$fm" inspect backups/toma.json
+"$fm" play backups/toma.json
+"$fm" export backups/toma.json backups/toma.mid
+"$fm" export backups/toma.json backups/toma.wav
+```
+
+Si ya tienes la copia, basta con `"$fm" project backups/toma.zip backups/toma.json`.
+Puedes mover el JSON solo a otro ordenador con el Companion. Para DAW y
+secuenciadores usa `.mid`; para compartir el sonido del motor H1 usa `.wav`.
+
+Ejemplo de edición local de LOOP: subir dos semitonos la primera capa y
+poner su primer control en 70. Los controles se numeran del 1 al 4.
+
+```sh
+"$fm" edit backups/toma.json backups/mezcla.json --layer 1 --transpose 2 --knob 1 --value 70
+"$fm" play backups/mezcla.json
+```
+
 ## Consultar la versión y descargar por USB‑MIDI
 
 ```sh
