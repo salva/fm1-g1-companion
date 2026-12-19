@@ -12,6 +12,9 @@ Herramientas locales para preservar y reproducir música del M‑VAVE FM‑1 con
 Documentación: [requisitos](docs/SPEC.md) · [arquitectura](docs/ARCHITECTURE.md) ·
 [plan de implementación](docs/PLAN.md) · [decisiones tecnológicas](docs/IMPLEMENTATION-DECISIONS.md).
 
+Diseño del estudio: [casos de uso](docs/USE-CASES.md) · [interfaz](docs/UI.md) ·
+[maqueta HTML local](docs/studio.html) (ilustrativa, sin sonido).
+
 ## Compilar el Companion
 
 En Linux, con Git, Rust/Cargo (probado con 1.93) y compilador C99. Si falta

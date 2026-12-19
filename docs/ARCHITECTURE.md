@@ -2,7 +2,10 @@
 
 Diseño objetivo para los [requisitos](SPEC.md). El [README](../README.md)
 describe la CLI Python de captura y la CLI Rust de importación, extracción
-y audio. G1 implementa la lectura por MIDI; las GUI siguen pendientes.
+y audio. G1 implementa lectura por MIDI. Existe [Flutter Linux](../desktop/README.md)
+con procesos locales; móvil y ABI compartida siguen pendientes. Los
+[casos de uso](USE-CASES.md) definen el comportamiento y el [estudio](UI.md)
+su presentación. El orden de entregas está en [PLAN](PLAN.md).
 
 ## Flujo prioritario
 
@@ -30,9 +33,9 @@ Las aplicaciones funcionan sin red ni servidor local.
 ## Límites y dependencias
 
 ```text
-CLI Rust                 GUI escritorio / GUI móvil
-    │                       ↓ ABI C versionada
-    └───────────────────────┘
+CLI Rust       Flutter Linux → CLI local     Futuro móvil → ABI C
+    │                       ↓                     ↓
+    └───────────────────────┴─────────────────────┘
         ↓
 casos de uso: capturar, verificar, inspeccionar, extraer, exportar, restaurar
         ↓
@@ -48,7 +51,7 @@ ambiguo, ocupado, incompatible, copia incompleta, escritura indeterminada).
 La cancelación es cooperativa. Solo una operación por dispositivo; una
 desconexión invalida los puertos y la sesión. No reconectar por nombre.
 
-La frontera C ofrece identificadores de trabajo, consulta de eventos,
+La futura frontera C ofrece identificadores de trabajo, consulta de eventos,
 cancelación y liberación explícita. Negociar versión antes de abrir un trabajo.
 Copiar entradas prestadas antes de devolver el control; liberar salidas en
 la biblioteca que las creó. No cruzar excepciones ni exponer referencias
@@ -67,6 +70,78 @@ no confirma recepción del FM‑1. Descartar callbacks de aperturas anteriores.
 | `H1Codec` | Seleccionar perfiles de lectura y escritura por separado. Transformaciones puras sobre bytes, sin MIDI ni archivos. |
 | `Library` | Índice local reconstruible de capturas, canciones y derivados. Identificadores estables independientes de rutas y puertos. |
 | `Renderer` | Convertir una revisión de canción en bloques PCM para escucha o WAV. |
+
+### Contrato del estudio (objetivo incremental)
+
+* **Documento**: `sessionId`, revisión activa inmutable, padre, versión del
+  adaptador y `editor-info` generado al reabrir el JSON. Rust aporta también
+  límites, etiquetas H1, capas efectivas, notas con ID de evento local a la
+  revisión, tiempos y pérdidas de entrega. No inferir disponibilidad por
+  extensión ni desde un nombre de puerto. Datos futuros ausentes → indicar
+  desconocido o desactivar esa función, no suponer valores de otra versión.
+* **Vista**: herramienta, capa ID, parte, selección de evento/posición, foco,
+  zoom y desplazamiento pertenecen a la ventana. Cambiar herramienta no llama
+  a `sequence`; cambiar de parte no llama a `toggle`. La selección de nota
+  lleva revisión de origen. En una operación estructural reubicar por el
+  resultado del comando, no por igualdad de máscaras. Si cambia documento,
+  descartar selecciones anteriores. Sólo habilitar edición del patrón activo.
+* **Intención**: `revisar(base, cambios)` → validar en Rust, construir y
+  reinterpretar, publicar sin reemplazo, volver a abrir y confirmar revisión.
+  Bloquear intentos simultáneos de mutación en la sesión. Si cambió la base,
+  rechazar y ofrecer recargar o guardar variante. Fallos antes de publicación
+  dejan base y borrador; tras publicar y antes de confirmar dejar candidato
+  recuperable, no cambiar el puntero hasta validar. Deshacer cambia puntero.
+* **Trabajos**: `(jobId, sessionId, revisionId?, dispositivoAbierto?, destino?)`
+  inmutables. Una cola serial por puerto, otra por motor global; una sola
+  salida audible. Cada tarea tiene etapa, progreso opcional, cancelabilidad,
+  resultados por archivo y error con código y remedio. Progreso no es éxito.
+  Al cambiar de sesión o detener, invalidar generación del reproductor antes
+  de cancelar; consumir fin y limpiar temporales aunque el resultado ya no
+  pueda mostrarse. Las entregas en curso conservan la revisión original.
+* **Puente Linux**: hoy se invoca `fm1-h1` empaquetado con argumentos
+  separados y estado de salida; `editor-info` es JSON y la captura todavía
+  analiza texto. Migrar a eventos JSON por línea con `v`, `job`, `seq`,
+  `kind` (`stage`, `progress`, `artifact`, `done`, `error`, `cancelled`)
+  y carga acotada. Un terminal por tarea; falta de terminal, versión nueva
+  o salida discordante exige reconciliar destinos, nunca reintentar a ciegas.
+  No usar mensajes traducidos como contrato. La ABI móvil proyectará los
+  mismos estados; no transportar muestras PCM por JSON.
+* **Lectura**: puerto confirmado → reserva → bytes → fin confirmado →
+  publicación del ZIP → verificación offline → conversión opcional → JSON.
+  Durante una publicación esperar su resultado; cancelar sólo etapas aún
+  no comprometidas. Una publicación fallida tras renombrar puede haber dejado
+  archivo: releer y señalar durabilidad pendiente si falló la sincronización.
+  Cerrar espera liberación o informa caducidad; no conectar por nombre tras
+  suspensión. Un segundo proceso debe respetar exclusión del firmware.
+* **Audio**: hoy una exportación WAV en proceso limpio y `aplay`. El nuevo
+  transporte separará render y salida con reloj en cuadros realmente
+  reproducidos. Buscar en PCM completo conserva las colas anteriores al
+  salto; repetir intervalo no cambia el modelo. Clave de caché por contenido
+  de revisión, motor, MASTER, tasa y política de final. Nunca reutilizar
+  audio parcial o de otra revisión. Limpiar caché privada al cerrar o recuperar.
+
+### Persistencia recuperable (objetivo, no cambio de `song/1`)
+
+Separar archivo grande de **contenido** por SHA‑256 y registro pequeño de
+**toma** por identificador único. Cada toma conserva su manifiesto propio,
+fecha de captura e importación separadas, alcance, evidencia de verificación
+y referencia de contenido. Guardar originales independientes incluso si el
+catálogo deduplica. Una exportación de toma reconstruye su par exacto con
+el manifiesto de esa ocasión. Una referencia de colección no posee archivos.
+Para revisiones, JSON autónomo más registro de ID único, padre, huella,
+acción, instante y estado de confirmación. Registros locales separados del
+JSON portable; no incluir rutas privadas al compartir.
+
+Escribir archivo primero, registro después y puntero de sesión al final
+con exclusión y control de versión. Actualización atómica de cada registro;
+el índice de búsqueda es derivado. Al iniciar, bajo bloqueo de sesión,
+releer confirmados y verificar huellas, detectar padres ausentes o ciclos,
+ofrecer candidatos íntegros huérfanos sin inventar parentesco; aislar lo
+dañado. No limpiar archivos de otra ventana. Reindexar no modifica originales.
+Migración aditiva: aceptar `colección/<hash>.zip` y `session-*/NNNNN.json`
+existentes; registrar sólo evidencia presente, nunca deducir tomas idénticas
+perdidas, orden de ramas ni fecha de captura por mtime. Mantener lectura
+anterior hasta demostrar recuperación en copia de prueba.
 
 ### Integración por plataforma
 

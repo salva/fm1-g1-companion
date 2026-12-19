@@ -64,6 +64,16 @@ puede usar la misma frontera C sin modificar archivos ni casos de uso.
   tras probar formato, latencia, interrupciones y dispositivos de cada SO.
   La exportación WAV no depende de una salida de audio instalada.
 
+## D4a. Puente de escritorio transitorio
+
+La entrega Linux ya abre proyectos y genera MIDI y WAV mediante el binario
+Rust empaquetado. Mantenerlo durante el rediseño: el proceso nuevo aísla
+el estado estático del motor, a cambio de arranque, E/S temporal y
+cancelación más compleja. No replicar lógica musical en Flutter. Antes de
+adoptar ABI en escritorio, comparar latencia, recuperación y 100 ciclos con
+el puente [documentado](ARCHITECTURE.md). En móvil la prueba de ABI y
+reinicio del motor sigue siendo obligatoria; no empaquetar la CLI allí.
+
 ## D5. Alternativas consideradas
 
 | Alternativa | Ventaja | Por qué no es la base elegida |

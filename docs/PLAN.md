@@ -64,18 +64,29 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   ataques en SONG; al quitarla se recuperaron el JSON equivalente y los
   archivos MIDI y WAV idénticos a los originales.
 
-## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
+## Orden vigente · estudio y conservación
 
-1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.
-   Proyecto JSON autónomo más exportación SMF. Corregir identificación de
-   instrumentos. Probar con imagen sintética y real; verificar que el
-   proyecto excluye la flash y se abre sin conexión ni imagen.
-2. **P4b/P5 · RF-16–18, 20, 23.** Consumir el proyecto en escucha, MIDI y
-   WAV; comparar con el original, editar nota y timbre, rechazar cambios
-   incompatibles. Después ampliar edición, STEP y pruebas de fidelidad.
-3. **P3 pendiente y P7.** Validar interrupciones y autoguardado, después
-   trasladar el flujo a las GUI. P6 solo en simulador hasta sus propias
-   pruebas. Sin prioridad para historial interno ni nuevos cambios de firmware.
+Las etapas P0–P7 de abajo son criterios técnicos, no la cola de trabajo.
+Estas entregas U ordenan lo que falta desde `ffee74d`, sin volver a crear
+las funciones operativas. Contratos: [casos](USE-CASES.md), [interfaz](UI.md),
+[arquitectura](ARCHITECTURE.md) y [riesgos anteriores](ADVERSARIAL-REVIEW.md).
+Cada U se puede integrar por partes. Conservar acceso a las operaciones
+anteriores; no sustituir funciones por botones de maqueta.
+
+| Orden y dependencia | Alcance | Condición de salida adicional a las pruebas UC |
+|---|---|---|
+| U1 · P7 Linux, puente existente | Estudio adaptable, transporte y acceso a archivos persistentes, herramientas Arreglo/Notas/Pasos/Mezcla, capa compartida, inspector, modo independiente. UC01,18,21–33,39. | Navegar no crea revisión ni cambia modo. Probar dos capas homónimas, selección y edición de parte, patrón inactivo, vuelta tras deshacer, ventana estrecha y teclado. |
+| U2 · P3/P7, independiente de U1 | Trabajos tipados, permisos, origen y alcance, sólo copia o conversión, cierre y recuperación. UC02–08,41,46. | Pruebas transversales 1,6,7. Inyectar fallo tras cada publicación y al perder ACK; antes de certificar realizar pruebas de autoguardado en equipo de prueba. |
+| U3 · P4, tras contrato de publicación U2 | Biblioteca, tomas y ramas persistentes, migración, importación, verificación, ficha y lotes. UC09–17,34–35. | Prueba 4 y 10, dos ventanas, reinicio tras cada fase de persistencia, permisos y disco lleno. Comparación de imágenes distinta de A/B musical. |
+| U4 · P5, tras U1 y trabajos U2 | Editor detallado, máscaras, límites, navegación temporal, salida de audio y exportación con pérdidas visibles. UC18–38. Completar escucha A/B con U3. | Pruebas 2,3,7–9 con MIDI independiente y banco C, reloj, cancelación tardía y A→B→A. No declarar paridad sin referencia. |
+| U5 · P1/P7, ensayo ABI en paralelo a U2 | Validar ABI y motor reiniciable; verificar Windows/macOS y construir flujos móviles de UI M sobre U2–4. UC01–07,09–15,18–20,35–41,46. | Prueba 5, 100 ciclos por plataforma, hardware y accesibilidad reales. Marcar pendiente cada plataforma sin evidencia; no bloquear entregas Linux. |
+| U6 · P6, aislada | Mantener UC42 sólo en RAM; investigar UC43 tras U3–4. UC44–45 reservados, fuera de producto. | No hay paso de simulación a escritura. Sin identificación de unidad, permisos y recuperación demostrados en placa de prueba, detenerse en simulación. |
+
+En cada entrega: pruebas específicas de Rust con y sin MIDI si cambia el
+núcleo; para Flutter, formato, análisis, pruebas de widgets y paquete Linux.
+Comprobar apertura del tema de referencia sin alterar el original. Antes de
+declarar completa la experiencia, recorrer las tareas con músicos y los
+criterios de acceso de UI. Un caso reservado no cuenta como entregado.
 
 ## P0
 ### Preservar el punto de partida y medir los límites · RF‑01, 03, 06, 19
