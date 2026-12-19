@@ -1,6 +1,7 @@
 use crate::{
     flash::{Inventory, Song, SIZE},
     music,
+    project::RenderInput,
 };
 use anyhow::{bail, ensure, Context, Result};
 use serde_json::{json, Value};
@@ -29,36 +30,51 @@ pub struct Image {
     pub checked: bool,
 }
 
+fn verify_g1(image: &Image) -> Result<()> {
+    let m = &image.manifest;
+    ensure!(
+        image.checked && m["source"] == "G1 USB-MIDI",
+        "Se requiere una captura G1 verificada"
+    );
+    ensure!(image.bytes.len() == SIZE, "Tamaño de flash incorrecto");
+    ensure!(
+        m["sha256"] == digest(&image.bytes),
+        "SHA-256 de flash incorrecto"
+    );
+    ensure!(
+        m["map"] == 1 && m["protocol"] == 1,
+        "Se requiere mapa 1 y protocolo 1"
+    );
+    ensure!(
+        m["model"] == "FM-1"
+            && m["firmware"] == "G1"
+            && m["base"] == "H1@144e131"
+            && m["version"] == "0.1.0"
+            && m["identity"].as_str().is_some_and(|s| !s.is_empty()),
+        "Se requiere FM-1 G1 0.1.0 con base H1@144e131 e identidad"
+    );
+    Ok(())
+}
+
 /// Offline only: the candidate cannot be sent or published by this API.
 pub fn simulate(current: &Image, backup: &Image) -> Result<Value> {
-    for image in [current, backup] {
-        let m = &image.manifest;
-        ensure!(
-            image.checked
-                && image.bytes.len() == SIZE
-                && m["sha256"] == digest(&image.bytes)
-                && m["source"] == "G1 USB-MIDI"
-                && m["model"] == "FM-1"
-                && m["firmware"] == "G1"
-                && m["base"] == "H1@144e131"
-                && m["map"] == 1
-                && m["protocol"] == 1
-                && m["version"] == "0.1.0"
-                && m["identity"].as_str().is_some_and(|s| !s.is_empty()),
-            "Se requieren dos capturas verificadas G1 0.1.0 del mapa 1"
-        );
-    }
+    verify_g1(current)?;
+    verify_g1(backup)?;
     ensure!(
         current.manifest["identity"] == backup.manifest["identity"],
-        "Identidades de dispositivo distintas"
+        "Identidades de firmware distintas"
     );
+    comparison(current, &backup.bytes)
+}
+
+fn comparison(current: &Image, target: &[u8]) -> Result<Value> {
     let before = Song::parse(&current.bytes)?;
     let mut candidate = current.bytes.clone();
     let mut sectors = Vec::new();
     let mut total = 0;
     for (i, (dest, src)) in candidate
         .chunks_exact_mut(4096)
-        .zip(backup.bytes.chunks_exact(4096))
+        .zip(target.chunks_exact(4096))
         .enumerate()
     {
         if dest == src {
@@ -77,12 +93,126 @@ pub fn simulate(current: &Image, backup: &Image) -> Result<Value> {
         dest.copy_from_slice(src);
     }
     let after = Song::parse(&candidate)?;
-    ensure!(candidate == backup.bytes, "Resultado simulado incoherente");
+    ensure!(candidate == target, "Resultado simulado incoherente");
     Ok(
         json!({"simulacion":true,"escritura":false,"actual":current.manifest["sha256"],
         "resultado":digest(&candidate),"sectores":sectors,"bytes_distintos":total,
         "antes":before.musical_info(),"despues":after.musical_info()}),
     )
+}
+
+/// UC43: only the report escapes. Never fall back to a full restore.
+pub fn simulate_song(current: &Image, project: &Value) -> Result<Value> {
+    song_report(current, project).map_err(|e| anyhow::anyhow!("No simulable: {e:#}"))
+}
+
+fn song_report(current: &Image, project: &Value) -> Result<Value> {
+    verify_g1(current)?;
+    let m = &current.manifest;
+    ensure!(
+        matches!(m["identity"].as_str(), Some("FM-1_471000100" | "FM-1_471")),
+        "identidad de firmware incompatible con G1 0.1.0"
+    );
+    ensure!(
+        m["schema"] == 1
+            && m["size"] == SIZE
+            && m["page_size"] == 256
+            && m["session"].is_u64()
+            && m["crc32"] == crc32fast::hash(&current.bytes),
+        "metadatos o CRC de la copia previa G1 incorrectos"
+    );
+    let before = Song::parse(&current.bytes).context("selección inicial H1")?;
+    let input = RenderInput::build(project).context("proyecto incompatible")?;
+    let wanted = input.song()?;
+    // Unknown/reserved bytes must come from the destination, not a donor.
+    ensure!(
+        project["h1"]["record"] == json!(before.combined()),
+        "el H1LP/H1SG original del proyecto no coincide con el registro vigente"
+    );
+    for (i, (a, b)) in before.state().iter().zip(wanted.state()).enumerate() {
+        ensure!(a == b || matches!(i, 12 | 13),
+            "H1H1+{i}: el proyecto cambiaría un ajuste global o reservado (sólo se admiten tempo y swing)");
+    }
+
+    let selected = before.describe();
+    let offset = |key: &str| -> Result<usize> {
+        Ok(selected[key]["offset"]
+            .as_u64()
+            .context("falta ubicación H1")? as usize)
+    };
+    let state = offset("estado")?;
+    let record = offset("registro")?;
+    const SLOT: usize = 5 * 4096;
+    let base = 0xc8000 + (record - 0xc8000) / SLOT * SLOT;
+    let end = base + SLOT;
+    // ring_start can erase other slots. Don't claim their contents survive.
+    ensure!(
+        current.bytes[0xc8000..base]
+            .iter()
+            .chain(&current.bytes[end..0xdc000])
+            .all(|&b| b == 255),
+        "hay otros segmentos no vacíos que el arranque H1 podría borrar"
+    );
+    let start = record + 256;
+    let old_end = start + before.combined().len();
+    let new_end = start + wanted.combined().len();
+    ensure!(
+        new_end <= end,
+        "la revisión no cabe en el segmento H1LR vigente"
+    );
+    if new_end != old_end {
+        ensure!(
+            current.bytes[old_end..end].iter().all(|&b| b == 255),
+            "redimensionar H1LR afectaría al relleno o a registros posteriores"
+        );
+    }
+
+    // Replace in place: keep both winning sequences and all other records.
+    let mut ram = current.bytes.clone();
+    ram[start..old_end].fill(255);
+    ram[start..new_end].copy_from_slice(wanted.combined());
+    ram[record + 8..record + 12].copy_from_slice(&(wanted.combined().len() as u32).to_le_bytes());
+    ram[record + 12..record + 16]
+        .copy_from_slice(&crc32fast::hash(wanted.combined()).to_le_bytes());
+    ram[state + 268..state + 270].copy_from_slice(&wanted.state()[12..14]);
+    ram[state + 16..state + 20].copy_from_slice(&crc32fast::hash(wanted.state()).to_le_bytes());
+    let header_crc = crc32fast::hash(&ram[state..state + 28]);
+    ram[state + 28..state + 32].copy_from_slice(&header_crc.to_le_bytes());
+
+    let after = Song::parse(&ram).context("relectura de la selección H1")?;
+    let reread = after.describe();
+    ensure!(
+        ["estado", "registro"]
+            .iter()
+            .all(|&k| selected[k] == reread[k])
+            && after.state() == wanted.state()
+            && after.combined() == wanted.combined(),
+        "la selección tras el arranque simulado no reproduce la revisión"
+    );
+    let mut report = comparison(current, &ram)?;
+    report["alcance"] = json!("cancion");
+    report["verificacion"] = json!("Selección A/B y H1LR releída en RAM; sin arranque físico");
+    report["detalle_H1SG"] = json!({
+        "secuenciador":before.song()[4..12]!=after.song()[4..12],
+        "STEP":before.song()[12..2060]!=after.song()[12..2060],
+        "capas":before.song()[2060..2316]!=after.song()[2060..2316],
+        "SONG":before.song()[2316..]!=after.song()[2316..]
+    });
+    report["seleccion_antes"] =
+        json!({"estado":selected["estado"],"registro":selected["registro"]});
+    report["seleccion_releida"] = json!({"estado":reread["estado"],"registro":reread["registro"]});
+    report["cambios"] = json!({
+        "H1LP":before.loop_data()!=after.loop_data(), "H1SG":before.song()!=after.song(),
+        "tempo":before.bpm()!=after.bpm(), "swing":before.state()[13]!=after.state()[13]
+    });
+    report["preservados"] = json!([
+        "H1H1 salvo tempo y swing (incluidos bancos y FX globales)",
+        "estado alternativo",
+        "otros registros",
+        "bucle antiguo",
+        "calibración y zonas protegidas"
+    ]);
+    Ok(report)
 }
 
 impl Image {
