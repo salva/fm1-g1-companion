@@ -34,6 +34,9 @@ La función `midir` requiere ALSA en Linux (`pkg-config` y `libasound2-dev`
 en Debian/Ubuntu). Omitir `--features midir` para compilar solo las funciones
 offline.
 
+Después de [compilar la interfaz Linux](desktop/README.md), inicia el
+editor con `./companion` o `./companion backups/toma.json`.
+
 ## Descargar y trabajar con la canción
 
 Con G1 detenido y después del autoguardado, `capture` guarda primero una

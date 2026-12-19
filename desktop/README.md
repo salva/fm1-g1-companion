@@ -18,6 +18,11 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
 
 * **Descargar FM-1**: selecciona el puerto G1 y una carpeta. Se guarda
   un ZIP antes de convertir la canción a JSON. Puedes cancelar la lectura.
+* **Biblioteca y copias** (icono junto a Abrir): añade copias ZIP o BIN
+  a una colección y abre la carpeta raíz para consultar todas sus versiones.
+  Puedes verificar una copia suelta o simular en memoria la restauración
+  de los datos de usuario entre dos capturas G1 compatibles. La identidad
+  MIDI identifica la versión de firmware, no un número de serie.
 * **Arreglo**: selecciona una capa por nombre o pulsa una celda para cambiar
   su presencia en esa parte. Selecciona la cabecera para mover, duplicar
   o quitar la parte. Solo prevalece sobre SONG y este sobre Silencio.

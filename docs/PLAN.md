@@ -49,6 +49,16 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   En copias de la canción real se comprobó el cambio de PCM por separado
   al editar volumen, instrumento y efectos.
 
+* P6 · `simulate` compara dos ZIP G1 verificados en RAM. Se probaron
+  diferencias en los límites protegidos, cambios de estado y dos copias
+  reales idénticas. La identidad de firmware no distingue unidades físicas.
+  Pendiente la sustitución aislada de canción y la recuperación tras cortes.
+* P7 · [Flutter Linux](../desktop/README.md) compilado en release: apertura,
+  captura cancelable, biblioteca, verificación, simulación, mezcla, arreglo,
+  STEP, historial local, escucha y exportación. Apertura visual comprobada
+  con el proyecto real. Falta validar de extremo a extremo los diálogos
+  nativos y el flujo de captura desde la GUI en equipos diferentes.
+
 ## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
 
 1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.

@@ -51,7 +51,8 @@ válido para H1 ni que una restauración interrumpida sea atómica.
 ## Simulación local
 
 `fm1-h1 simulate actual.zip anterior.zip` compara dos capturas G1 0.1.0
-verificadas del mismo identificador y mapa. La primera sirve de copia
+verificadas del mismo identificador de firmware y mapa. G1 v1 no expone
+un número de serie para distinguir dos unidades idénticas. La primera sirve de copia
 previa. Devuelve en JSON sectores de 4096 bytes, número de bytes distintos,
 huellas y resumen musical antes y después. Rechaza cualquier diferencia
 fuera de las tres regiones de usuario, incluida calibración. El resultado

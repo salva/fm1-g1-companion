@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
 import 'editor.dart';
+import 'library.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -231,6 +232,39 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                     ),
                   ),
                   action('Abrir', Icons.folder_open, choose),
+                  PopupMenuButton<String>(
+                    enabled: !busy,
+                    tooltip: 'Biblioteca y copias',
+                    icon: const Icon(Icons.library_music_outlined),
+                    itemBuilder: (_) => [
+                      for (final label in [
+                        'Abrir biblioteca',
+                        'Añadir copia',
+                        'Verificar copia',
+                        'Simular restauración',
+                        'Créditos',
+                      ])
+                        PopupMenuItem(value: label, child: Text(label)),
+                    ],
+                    onSelected: (label) => work(() async {
+                      switch (label) {
+                        case 'Abrir biblioteca':
+                          final path = await browse(context);
+                          if (path != null) await load(path);
+                        case 'Añadir copia':
+                          await collect(context);
+                        case 'Verificar copia':
+                          await verify(context);
+                        case 'Simular restauración':
+                          await compare(context);
+                        case 'Créditos':
+                          final text = await run(['credits']);
+                          if (context.mounted) {
+                            await report(context, 'Motor H1', text);
+                          }
+                      }
+                    }),
+                  ),
                   action('Descargar FM-1', Icons.usb, capture),
                   if (s != null) ...[
                     action(
