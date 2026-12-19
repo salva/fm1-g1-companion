@@ -29,6 +29,19 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   Los casos de historial, corrupción y reconstrucción del catálogo se prueban
   con `cargo test --locked --test flash`. Pendientes las revisiones editables.
 
+## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
+
+1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.
+   Proyecto JSON autónomo más exportación SMF. Corregir identificación de
+   instrumentos. Probar con imagen sintética y real; verificar que el
+   proyecto excluye la flash y se abre sin conexión ni imagen.
+2. **P4b/P5 · RF-16–18, 20, 23.** Consumir el proyecto en escucha, MIDI y
+   WAV; comparar con el original, editar nota y timbre, rechazar cambios
+   incompatibles. Después ampliar edición, STEP y pruebas de fidelidad.
+3. **P3 pendiente y P7.** Validar interrupciones y autoguardado, después
+   trasladar el flujo a las GUI. P6 solo en simulador hasta sus propias
+   pruebas. Sin prioridad para historial interno ni nuevos cambios de firmware.
+
 ## P0
 ### Preservar el punto de partida y medir los límites · RF‑01, 03, 06, 19
 
@@ -169,7 +182,7 @@ se explican los componentes ausentes y se preservan los archivos desconocidos.
 pérdidas. Conservar la CLI Python hasta tener paridad funcional comprobada.
 
 ## P6
-### Restauración · depende de P3 y P4; independiente de P5 · RF‑12–15
+### Restauración · depende de P3, P4 y validación de revisiones de P5 · RF‑12–15
 
 1. Implementar primero simulación local: copia previa, plan por sectores,
    diferencias, compatibilidad y cancelación. Probar restauración de datos

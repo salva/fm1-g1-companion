@@ -2,7 +2,24 @@
 
 Diseño objetivo para los [requisitos](SPEC.md). El [README](../README.md)
 describe la CLI Python de captura y la CLI Rust de importación, extracción
-y audio. La extensión de flash por MIDI y las GUI siguen pendientes.
+y audio. G1 implementa la lectura por MIDI; las GUI siguen pendientes.
+
+## Flujo prioritario
+
+`G1 → captura privada verificada → lector H1 → proyecto → escucha / SMF / WAV`.
+En mapa 1 la zona de datos `0x97000..0xE0000` no incluye el estado
+`0xFC000..0xFE000` (fines excluidos). G1 v1 entrega el MiB completo;
+una futura lectura selectiva debe cubrir ambas ventanas en una sesión.
+La calibración nunca es parte del proyecto. Conservar la captura aunque
+falle la interpretación. Véase la [revisión adversarial](ADVERSARIAL-REVIEW.md).
+
+El proyecto es JSON UTF‑8 versionado, no un estándar musical universal.
+El intercambio con otras aplicaciones usa Standard MIDI File tipo 1. Los
+eventos, pistas, pasos y partes son colecciones, no direcciones de flash.
+El adaptador H1 conserva sus componentes musicales originales para reproducir
+parámetros específicos y valida qué puede representar. Una revisión local
+puede exceder las capacidades del aparato; bloquear esa salida sin recortar.
+Las vistas derivadas (SMF, WAV) nunca son la fuente de verdad.
 
 ## Decisión de lenguaje
 
@@ -100,7 +117,10 @@ metadatos externos como permisos. Conservar originales privados; importar
 solo los campos descriptivos necesarios, sin reproducir claves ni datos de
 fábrica en informes, registros o ejemplos.
 
-### Contrato propuesto de lectura
+### Contrato objetivo de lectura
+
+El [contrato G1 v1](../firmware/g1/README.md) fija las operaciones actuales
+por páginas. Los requisitos siguientes también guían futuras versiones.
 
 1. Abrir la entrada antes de transmitir y asociar ambos extremos al mismo
    dispositivo. `INFO` devuelve versión de protocolo, capacidades, geometría,

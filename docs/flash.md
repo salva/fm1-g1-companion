@@ -1,7 +1,8 @@
 # Transferencia de flash por USB-MIDI
 
-Decisión de diseño para la futura extensión SysEx. La CLI actual solo recibe
-el bucle activo.
+El [protocolo G1 v1](../firmware/g1/README.md) ya permite leer la flash completa.
+El mapa incluye la ventana de datos `[0x97000,0xE0000)` y el estado fuera de
+ella. La tabla de escritura siguiente corresponde exclusivamente a P6.
 
 **El firmware decide dónde se puede escribir. El Companion interpreta los
 bytes.** El servicio de transferencia de H1 no analiza canciones, versiones de

@@ -20,7 +20,7 @@ operación local.
 | ID | Requisito |
 |---|---|
 | RF-01 | El usuario podrá enumerar los puertos MIDI, elegir el FM‑1 y consultar las operaciones que admite. Si la selección es ambigua, la aplicación pedirá precisarla. |
-| RF-02 | El usuario podrá descargar la flash completa a una imagen local, sin descartar registros antiguos, datos desconocidos ni espacios sin utilizar. |
+| RF-02 | El Companion descargará toda la zona de datos, incluido el estado A/B, antes de interpretarla. G1 v1 transfiere la flash completa como copia privada, incluidos los bytes desconocidos. |
 | RF-03 | La imagen deberá representar un estado coherente de la flash. El firmware coordinará la lectura con el autoguardado. La aplicación distinguirá los datos persistidos de los cambios pendientes en memoria. |
 | RF-04 | El Companion verificará la integridad y la longitud de la transferencia antes de dar la copia por válida. Ante desconexión, cancelación o corrupción, informará del fallo y conservará las copias anteriores. |
 | RF-05 | El usuario podrá guardar sucesivas copias sin sobrescribir las anteriores por defecto. Podrá identificar la fecha de captura, el dispositivo, la versión de H1 cuando esté disponible y el mapa de almacenamiento correspondiente. |
@@ -36,6 +36,8 @@ operación local.
 | RF-10 | El usuario podrá organizar canciones, copias guardadas en distintos momentos y ediciones locales. Los registros residuales del almacenamiento circular no son versiones de biblioteca. La extracción y la edición conservarán intacta la imagen original. |
 | RF-11 | Si el formato de H1 es desconocido, el Companion permitirá conservar la imagen sin interpretarla e indicará qué operaciones no están disponibles. |
 | RF-19 | El usuario podrá importar sin conexión imágenes de M‑Flasher, comprobarlas con el JSON asociado cuando exista y distinguir procedencia, integridad y compatibilidad musical. |
+| RF-22 | En una operación se podrá conservar el volcado y convertir la canción vigente a un proyecto abierto y autónomo, sin firmware ni datos de fábrica. La copia sobrevivirá a errores de conversión. El proyecto podrá intercambiar notas por MIDI estándar. |
+| RF-23 | La reproducción y exportación usarán las ediciones del proyecto. Se informará de los límites de cada destino, sin truncar ni sustituir por la versión original. |
 
 ## 3. Restauración en el FM‑1
 
