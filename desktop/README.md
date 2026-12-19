@@ -26,14 +26,22 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
 * **Arreglo**: selecciona una capa por nombre o pulsa una celda para cambiar
   su presencia en esa parte. Selecciona la cabecera para mover, duplicar
   o quitar la parte. Solo prevalece sobre SONG y este sobre Silencio.
-* **Mezcla**: cambia instrumento, transposición, volumen, K1–4, envolvente,
-  LFO o efectos. Para introducir acordes, selecciona STEP, paso y posición.
-* **LOOP**: elige una capa y baja a Secuenciador. Pulsa una barra para
+* **Sonido**: el inspector de la capa está a la derecha o en «Sonido» si
+  la ventana es estrecha. Arrastra K1–4 verticalmente, usa ↑/↓ o pulsa
+  para escribir el valor. También permite transponer y editar ENV y LFO.
+* **Mezcla**: ajusta los canales y los efectos de la mezcla.
+* **Pasos · STEP**: elige una página de 16 pasos y una de las ocho posiciones
+  compartidas. Cada posición admite una capa o el instrumento actual.
+  Cambiar de pestaña no cambia el patrón activo. Para editar el otro
+  patrón, pulsa «Activar … para editar».
+* **Notas · LOOP**: elige una capa y pulsa una barra para
   cambiar altura, inicio, duración o velocidad, o para borrarla. Pulsa
   un hueco para añadir una nota. Los ataques naranjas carecen de un final
   inequívoco y se conservan sin edición individual.
 * **Escucha**: se renderiza la revisión actual antes de reproducirla.
   Los cambios detienen la escucha. El menú de exportación genera MIDI o WAV.
+  Atajos: Ctrl+O abrir, Ctrl+S guardar copia, Ctrl+Z deshacer,
+  Ctrl+Mayús+Z rehacer y espacio para reproducir/detener fuera de controles.
 * **Revisiones**: cada apertura crea una sesión privada persistente en
   `~/.local/share/fm1-companion/`. El botón de carpeta permite recuperar sus
   JSON. Deshacer y rehacer recorren la sesión abierta. Usa **Guardar copia**

@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/services.dart';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -200,193 +202,252 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final s = session;
+    final compact =
+        MediaQuery.sizeOf(context).width <
+        880 * MediaQuery.textScalerOf(context).scale(14) / 14;
     Widget action(String label, IconData icon, Future<void> Function() task) =>
-        TextButton.icon(
-          onPressed: busy ? null : () => work(task),
-          icon: Icon(icon),
-          label: Text(label),
-        );
-    return Scaffold(
-      body: Column(
-        children: [
-          Material(
-            color: Colors.white,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.graphic_eq,
-                    color: Color(0xffe05524),
-                    size: 30,
+        compact
+        ? IconButton(
+            tooltip: label,
+            icon: Icon(icon),
+            onPressed: busy ? null : () => work(task),
+          )
+        : TextButton.icon(
+            onPressed: busy ? null : () => work(task),
+            icon: Icon(icon),
+            label: Text(label),
+          );
+    return CallbackShortcuts(
+      bindings: {
+        const SingleActivator(LogicalKeyboardKey.keyO, control: true): () =>
+            work(choose),
+        if (s != null) ...{
+          const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
+              work(() => save('json')),
+          if (s.index > 0)
+            const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
+                work(() => s.jump(s.index - 1)),
+          if (s.index + 1 < s.history.length)
+            const SingleActivator(
+              LogicalKeyboardKey.keyZ,
+              control: true,
+              shift: true,
+            ): () =>
+                work(() => s.jump(s.index + 1)),
+          const SingleActivator(LogicalKeyboardKey.space): () {
+            if (!busy) {
+              if (player == null) {
+                work(play);
+              } else {
+                setState(stop);
+              }
+            }
+          },
+        },
+      },
+      child: Focus(
+        autofocus: true,
+        child: Scaffold(
+          body: Column(
+            children: [
+              Material(
+                color: Colors.white,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
                   ),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'FM-1 Companion',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.graphic_eq,
+                        color: Color(0xffe05524),
+                        size: 30,
                       ),
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  action('Abrir', Icons.folder_open, choose),
-                  PopupMenuButton<String>(
-                    enabled: !busy,
-                    tooltip: 'Biblioteca y copias',
-                    icon: const Icon(Icons.library_music_outlined),
-                    itemBuilder: (_) => [
-                      for (final label in [
-                        'Abrir biblioteca',
-                        'Añadir copia',
-                        'Verificar copia',
-                        'Simular restauración',
-                        'Créditos',
-                      ])
-                        PopupMenuItem(value: label, child: Text(label)),
-                    ],
-                    onSelected: (label) => work(() async {
-                      switch (label) {
-                        case 'Abrir biblioteca':
-                          final path = await browse(context);
-                          if (path != null) await load(path);
-                        case 'Añadir copia':
-                          await collect(context);
-                        case 'Verificar copia':
-                          await verify(context);
-                        case 'Simular restauración':
-                          await compare(context);
-                        case 'Créditos':
-                          final text = await run(['credits']);
-                          if (context.mounted) {
-                            await report(context, 'Motor H1', text);
-                          }
-                      }
-                    }),
-                  ),
-                  action('Descargar FM-1', Icons.usb, capture),
-                  if (s != null) ...[
-                    action(
-                      'Guardar copia',
-                      Icons.save_outlined,
-                      () => save('json'),
-                    ),
-                    PopupMenuButton<String>(
-                      enabled: !busy,
-                      tooltip: 'Exportar',
-                      onSelected: (ext) => work(() => save(ext)),
-                      itemBuilder: (_) => [
-                        for (final ext in ['mid', 'wav'])
-                          PopupMenuItem(
-                            value: ext,
-                            child: Text('Exportar ${ext.toUpperCase()}'),
-                          ),
-                      ],
-                      icon: const Icon(Icons.ios_share),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-          ),
-          SizedBox(
-            height: 3,
-            child: busy ? LinearProgressIndicator(value: progress) : null,
-          ),
-          if (transfer != null)
-            TextButton(
-              onPressed: () => transfer?.kill(ProcessSignal.sigint),
-              child: Text('Cancelar descarga · ${(progress! * 100).round()} %'),
-            ),
-          if (s == null)
-            const Expanded(
-              child: Center(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(Icons.piano_outlined, size: 80),
-                    Text(
-                      'Abre una canción o descarga tu FM-1',
-                      style: TextStyle(fontSize: 24),
-                    ),
-                    Text('Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN'),
-                  ],
-                ),
-              ),
-            )
-          else ...[
-            Container(
-              color: const Color(0xff212824),
-              padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 12),
-              child: Row(
-                children: [
-                  IconButton.filled(
-                    style: IconButton.styleFrom(
-                      backgroundColor: const Color(0xffff743e),
-                      foregroundColor: Colors.black,
-                    ),
-                    tooltip: player == null ? 'Reproducir' : 'Detener',
-                    onPressed: busy
-                        ? null
-                        : () => player == null ? work(play) : setState(stop),
-                    icon: Icon(player == null ? Icons.play_arrow : Icons.stop),
-                  ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          s.source.split('/').last,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 18,
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'FM-1 Companion',
+                          style: TextStyle(
+                            fontSize: 20,
                             fontWeight: FontWeight.bold,
                           ),
+                          overflow: TextOverflow.ellipsis,
                         ),
+                      ),
+                      action('Abrir', Icons.folder_open, choose),
+                      PopupMenuButton<String>(
+                        enabled: !busy,
+                        tooltip: 'Biblioteca y copias',
+                        icon: const Icon(Icons.library_music_outlined),
+                        itemBuilder: (_) => [
+                          for (final label in [
+                            'Abrir biblioteca',
+                            'Añadir copia',
+                            'Verificar copia',
+                            'Simular restauración',
+                            'Créditos',
+                          ])
+                            PopupMenuItem(value: label, child: Text(label)),
+                        ],
+                        onSelected: (label) => work(() async {
+                          switch (label) {
+                            case 'Abrir biblioteca':
+                              final path = await browse(context);
+                              if (path != null) await load(path);
+                            case 'Añadir copia':
+                              await collect(context);
+                            case 'Verificar copia':
+                              await verify(context);
+                            case 'Simular restauración':
+                              await compare(context);
+                            case 'Créditos':
+                              final text = await run(['credits']);
+                              if (context.mounted) {
+                                await report(context, 'Motor H1', text);
+                              }
+                          }
+                        }),
+                      ),
+                      action('Descargar del FM-1', Icons.usb, capture),
+                      if (s != null) ...[
+                        action(
+                          'Guardar copia',
+                          Icons.save_outlined,
+                          () => save('json'),
+                        ),
+                        PopupMenuButton<String>(
+                          enabled: !busy,
+                          tooltip: 'Exportar',
+                          onSelected: (ext) => work(() => save(ext)),
+                          itemBuilder: (_) => [
+                            for (final ext in ['mid', 'wav'])
+                              PopupMenuItem(
+                                value: ext,
+                                child: Text('Exportar ${ext.toUpperCase()}'),
+                              ),
+                          ],
+                          icon: compact ? const Icon(Icons.ios_share) : null,
+                          child: compact
+                              ? null
+                              : const Padding(
+                                  padding: EdgeInsets.all(10),
+                                  child: Text('Exportar ↗'),
+                                ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+              SizedBox(
+                height: 3,
+                child: busy ? LinearProgressIndicator(value: progress) : null,
+              ),
+              if (transfer != null)
+                TextButton(
+                  onPressed: () => transfer?.kill(ProcessSignal.sigint),
+                  child: Text(
+                    'Cancelar descarga · ${(progress! * 100).round()} %',
+                  ),
+                ),
+              if (s == null)
+                const Expanded(
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.piano_outlined, size: 80),
                         Text(
-                          '${s.info["modo"]}   ·   ${s.info["bpm"]} BPM   ·   ${s.info["compas"]}   ·   ${s.info["duracion_segundos"].toStringAsFixed(1)} s',
-                          style: const TextStyle(color: Colors.white70),
+                          'Abre una canción o descarga tu FM-1',
+                          style: TextStyle(fontSize: 24),
                         ),
+                        Text('Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN'),
                       ],
                     ),
                   ),
-                  Text(
-                    'Revisión ${s.index + 1}',
-                    style: const TextStyle(color: Colors.white70),
+                )
+              else ...[
+                Container(
+                  color: const Color(0xff212824),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 22,
+                    vertical: 12,
                   ),
-                  for (final delta in [-1, 1])
-                    IconButton(
-                      color: Colors.white,
-                      disabledColor: Colors.white30,
-                      tooltip: delta < 0 ? 'Deshacer' : 'Rehacer',
-                      onPressed:
-                          busy ||
-                              s.index + delta < 0 ||
-                              s.index + delta >= s.history.length
-                          ? null
-                          : () => work(() => s.jump(s.index + delta)),
-                      icon: Icon(delta < 0 ? Icons.undo : Icons.redo),
-                    ),
-                  IconButton(
-                    color: Colors.white,
-                    tooltip: 'Abrir carpeta de revisiones',
-                    onPressed: () => Process.run('xdg-open', [s.dir.path]),
-                    icon: const Icon(Icons.folder_copy_outlined),
+                  child: Row(
+                    children: [
+                      IconButton.filled(
+                        style: IconButton.styleFrom(
+                          backgroundColor: const Color(0xffff743e),
+                          foregroundColor: Colors.black,
+                        ),
+                        tooltip: player == null ? 'Reproducir' : 'Detener',
+                        onPressed: busy
+                            ? null
+                            : () =>
+                                  player == null ? work(play) : setState(stop),
+                        icon: Icon(
+                          player == null ? Icons.play_arrow : Icons.stop,
+                        ),
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              s.source.split('/').last,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 18,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                            Text(
+                              '${s.info["modo"]}   ·   ${s.info["bpm"]} BPM   ·   ${s.info["compas"]}   ·   ${s.info["duracion_segundos"].toStringAsFixed(1)} s',
+                              style: const TextStyle(color: Colors.white70),
+                            ),
+                          ],
+                        ),
+                      ),
+                      if (!compact)
+                        Text(
+                          'Revisión ${s.index + 1} · local',
+                          style: const TextStyle(color: Colors.white70),
+                        ),
+                      for (final delta in [-1, 1])
+                        IconButton(
+                          color: Colors.white,
+                          disabledColor: Colors.white30,
+                          tooltip: delta < 0 ? 'Deshacer' : 'Rehacer',
+                          onPressed:
+                              busy ||
+                                  s.index + delta < 0 ||
+                                  s.index + delta >= s.history.length
+                              ? null
+                              : () => work(() => s.jump(s.index + delta)),
+                          icon: Icon(delta < 0 ? Icons.undo : Icons.redo),
+                        ),
+                      IconButton(
+                        color: Colors.white,
+                        tooltip: 'Abrir carpeta de revisiones',
+                        onPressed: () => Process.run('xdg-open', [s.dir.path]),
+                        icon: const Icon(Icons.folder_copy_outlined),
+                      ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: AbsorbPointer(
-                absorbing: busy,
-                child: Editor(s, work, key: ObjectKey(s)),
-              ),
-            ),
-          ],
-        ],
+                ),
+                Expanded(
+                  child: AbsorbPointer(
+                    absorbing: busy,
+                    child: Editor(s, work, key: ObjectKey(s)),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
       ),
     );
   }

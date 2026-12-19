@@ -29,12 +29,14 @@ class Roll extends StatelessWidget {
     required this.notes,
     required this.ink,
     required this.change,
+    this.editable = true,
     super.key,
   });
   final int layer, ticks;
   final List<Json> notes;
   final Color ink;
   final ValueChanged<Json> change;
+  final bool editable;
 
   Future<void> edit(
     BuildContext context,
@@ -139,15 +141,16 @@ class Roll extends StatelessWidget {
           children: [
             Text('Capa $layer · ${notes.length} notas · $ticks ticks'),
             OutlinedButton.icon(
-              onPressed: () => edit(context, 0, 60),
+              onPressed: editable ? () => edit(context, 0, 60) : null,
               icon: const Icon(Icons.add),
               label: const Text('Añadir nota'),
             ),
           ],
         ),
-        const Text(
-          'Pulsa una nota para editarla o una celda para añadirla. Cada división son 24 ticks.',
-        ),
+        if (editable)
+          const Text(
+            'Pulsa una nota para editarla o una celda para añadirla. Cada división son 24 ticks.',
+          ),
         if (locked > 0)
           Text(
             '$locked ataques en naranja sin final inequívoco · solo lectura',
@@ -185,7 +188,9 @@ class Roll extends StatelessWidget {
                                   final tick =
                                       (d.localPosition.dx / unit / 24).floor() *
                                       24;
-                                  if (tick < ticks - 1) edit(context, tick, p);
+                                  if (editable && tick < ticks - 1) {
+                                    edit(context, tick, p);
+                                  }
                                 },
                                 child: ColoredBox(
                                   color: pitchName(p).contains('♯')
@@ -217,7 +222,9 @@ class Roll extends StatelessWidget {
                         left: 64 + unit * (n['tick'] as int),
                         width: math.max(
                           5.0,
-                          unit * ((n['duration'] ?? 1) as int) - 1,
+                          n['release'] == null
+                              ? 5.0
+                              : unit * ((n['duration'] ?? 1) as int) - 1,
                         ),
                         height: row - 5,
                         child: Tooltip(
@@ -229,7 +236,7 @@ class Roll extends StatelessWidget {
                                 : ink,
                             borderRadius: BorderRadius.circular(4),
                             child: InkWell(
-                              onTap: n['release'] == null
+                              onTap: !editable || n['release'] == null
                                   ? null
                                   : () =>
                                         edit(context, n['tick'], n['note'], n),

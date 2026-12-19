@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
+import 'package:fm1_companion/knob.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fm1_companion/editor.dart';
 import 'package:fm1_companion/session.dart';
@@ -11,11 +13,16 @@ class Fixture extends Session {
     history.add(source);
     info = {
       'pasos_activos': 8,
+      'loop_notes': <Json>[],
+      'notas_bucle': 0,
+      'notas_STEP': 0,
       'palette': [
         {'part': 1, 'name': 'COZY 1'},
       ],
       'music': {
         'mode': 'step',
+        'loop_ticks': 96,
+        'events': [],
         'bars': 1,
         'step_grid': 0,
         'steps': [],
@@ -62,6 +69,86 @@ class Fixture extends Session {
 
 void main() {
   testWidgets(
+    'wide inspector edits the selected channel, compact view retains it',
+    (tester) async {
+      final session = Fixture();
+      await tester.binding.setSurfaceSize(const Size(1280, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
+      );
+      await tester.tap(find.text('2 · COZY 1').last);
+      await tester.pumpAndSettle();
+      expect(find.text('Capa 2 · Sonido'), findsOneWidget);
+      final knob = find.byType(Knob).first;
+      final gesture = await tester.startGesture(tester.getCenter(knob));
+      await gesture.moveBy(const Offset(0, -25));
+      await tester.pump();
+      await gesture.moveBy(const Offset(0, -14));
+      await tester.pump();
+      expect(session.last, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await gesture.up();
+      await tester.pumpAndSettle();
+      expect(session.last, isNull);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      expect(session.last, {
+        'op': 'mix',
+        'layer': 2,
+        'knobs': [11, 20, 30, 40],
+      });
+      await tester.binding.setSurfaceSize(const Size(720, 580));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Sonido'));
+      await tester.pumpAndSettle();
+      expect(find.text('Capa 2 · Sonido'), findsOneWidget);
+      await tester.tap(find.text('Mezcla'));
+      await tester.pumpAndSettle();
+      expect(find.text('FX · Mezcla completa'), findsOneWidget);
+    },
+  );
+  testWidgets(
+    'STEP slot preserves owner and original values when changing velocity',
+    (tester) async {
+      final session = Fixture();
+      session.music['steps'] = [
+        <String, dynamic>{
+          'note': 72,
+          'velocity': 64,
+          'layer': 2,
+          'step': 0,
+          'slot': 1,
+        },
+      ];
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
+      );
+      await tester.tap(find.text('Pasos · STEP'));
+      await tester.pumpAndSettle();
+      final slot = find.text('72\nC2');
+      await tester.ensureVisible(slot);
+      await tester.pumpAndSettle();
+      await tester.tap(slot);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, '89');
+      await tester.tap(find.text('Sustituir'));
+      await tester.pumpAndSettle();
+      expect(session.command, [
+        'step',
+        '--step',
+        '1',
+        '--slot',
+        '2',
+        '--note',
+        '72',
+        '--velocity',
+        '89',
+        '--layer',
+        '2',
+      ]);
+    },
+  );
+  testWidgets(
     'LOOP note editor validates the release and targets the original attack',
     (tester) async {
       final session = Fixture();
@@ -81,6 +168,8 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
       );
+      await tester.tap(find.text('Notas · LOOP'));
+      await tester.pumpAndSettle();
       final note = find.byTooltip('Do4 · tick 12 · 30 ticks · vel. 85');
       await tester.ensureVisible(note);
       await tester.pumpAndSettle();
@@ -113,14 +202,21 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
       );
-      await tester.tap(find.byTooltip('COZY 1 · Parte 2').last);
+      await tester.tap(find.text('2 · COZY 1').last);
+      await tester.pumpAndSettle();
+      expect(session.last, isNull);
+      await tester.tap(find.byTooltip('Capa 2 · Parte 2 · Excluida'));
       await tester.pumpAndSettle();
       expect(session.last, {'op': 'toggle', 'section': 2, 'layer': 2});
-      expect(find.text('Capa 2'), findsOneWidget);
-      final add = find.text('Añadir · COZY 1');
+      await tester.tap(find.text('Pasos · STEP'));
+      await tester.pumpAndSettle();
+      final add = find.bySemanticsLabel('Paso 1 · Posición 1 · Vacía');
       await tester.ensureVisible(add);
       await tester.pumpAndSettle();
       await tester.tap(add);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Añadir'));
+      await tester.pumpAndSettle();
       expect(session.command, [
         'step',
         '--step',
@@ -134,6 +230,24 @@ void main() {
         '--layer',
         '2',
       ]);
+    },
+  );
+  testWidgets(
+    'browsing inactive LOOP and cancelling activation never edits the song',
+    (tester) async {
+      final session = Fixture();
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
+      );
+      await tester.tap(find.text('Notas · LOOP'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sólo consulta'), findsOneWidget);
+      await tester.tap(find.text('Activar LOOP para editar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancelar'));
+      await tester.pumpAndSettle();
+      expect(session.command, isNull);
+      expect(session.last, isNull);
     },
   );
 }

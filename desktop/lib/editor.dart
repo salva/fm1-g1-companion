@@ -2,14 +2,26 @@ import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
 import 'roll.dart';
+import 'steps.dart';
+import 'knob.dart';
 
 const inks = [
-  Color(0xff08786a),
-  Color(0xff7250ba),
-  Color(0xffbc501f),
-  Color(0xff3170b2),
-  Color(0xff94680a),
+  Color(0xff00695c),
+  Color(0xff684599),
+  Color(0xff9e430d),
+  Color(0xff275d9c),
+  Color(0xff883458),
 ];
+
+enum Tool {
+  song('Arreglo'),
+  loop('Notas · LOOP'),
+  step('Pasos · STEP'),
+  mix('Mezcla');
+
+  const Tool(this.title);
+  final String title;
+}
 
 class Editor extends StatefulWidget {
   const Editor(this.session, this.work, {super.key});
@@ -22,102 +34,157 @@ class Editor extends StatefulWidget {
 class _EditorState extends State<Editor> {
   Session get s => widget.session;
   Json get m => s.music;
-  List get layers => m['layers'];
-  int selected = 0, section = 1, step = 1, slot = 1, pitch = 60, velocity = 100;
+  List<Json> get layers => (m['layers'] as List).cast<Json>();
+  Json? get layer =>
+      layers.where((l) => l['id'] == selected).firstOrNull ??
+      layers.firstOrNull;
+  int? selected;
+  int section = 1;
+  Tool tool = Tool.song;
+  bool showSound = false, events = false;
+  bool get solo => layers.any((l) => l['solo']);
+  bool get song => m['arrangement']['enabled'];
   void change(Json op) => widget.work(() => s.revise(op));
   void command(String cmd, List<String> args) =>
       widget.work(() => s.edit(cmd, args));
   void sequence(String key, Object value) =>
       command('sequence', ['--$key', '$value']);
-  void mix(String key, Object value) =>
-      change({'op': 'mix', 'layer': layers[selected]['id'], key: value});
+  void mix(int id, String key, Object value) =>
+      change({'op': 'mix', 'layer': id, key: value});
+  Color ink(int id) => inks[(id - 1) % inks.length];
+  String name(Json l) => '${l["id"]} · ${l["instrument"] ?? "Desconocido"}';
   Widget heading(String text) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 10),
+    padding: const EdgeInsets.symmetric(vertical: 8),
     child: Text(
       text,
-      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+      style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 17),
     ),
   );
   Widget strip(List<Widget> children) => Wrap(
-    spacing: 12,
-    runSpacing: 8,
+    spacing: 8,
+    runSpacing: 4,
     crossAxisAlignment: WrapCrossAlignment.center,
     children: children,
   );
   Widget panel(List<Widget> children) => Card(
     color: Colors.white,
-    margin: const EdgeInsets.only(bottom: 14),
+    margin: const EdgeInsets.only(bottom: 10),
     child: Padding(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: children,
       ),
     ),
   );
-  Widget dial(
+  Widget slider(
     String label,
     int n,
-    void Function(int) apply, {
+    ValueChanged<int> apply, {
     int min = 0,
     int max = 100,
+    List<String>? labels,
+    bool vertical = false,
   }) {
     int current = n;
     return StatefulBuilder(
-      key: ValueKey('$label:$n:${s.path}'),
-      builder: (_, refresh) => SizedBox(
-        width: 220,
-        child: Column(
-          children: [
-            Text('$label   $current'),
-            Slider(
-              min: min.toDouble(),
-              max: max.toDouble(),
-              divisions: max - min,
-              value: current.clamp(min, max).toDouble(),
-              onChanged: (v) => refresh(() => current = v.round()),
-              onChangeEnd: (v) {
-                refresh(() => current = n);
-                if (v.round() != n) apply(v.round());
-              },
-            ),
-          ],
-        ),
-      ),
+      builder: (_, refresh) {
+        final control = Slider(
+          min: min.toDouble(),
+          max: max.toDouble(),
+          divisions: max - min,
+          value: current.clamp(min, max).toDouble(),
+          semanticFormatterCallback: (v) =>
+              '$label ${labels?[v.round()] ?? v.round()}',
+          onChanged: (v) => refresh(() => current = v.round()),
+          onChangeEnd: (v) {
+            refresh(() => current = n);
+            if (v.round() != n) apply(v.round());
+          },
+        );
+        return SizedBox(
+          width: vertical ? 130 : 210,
+          child: Column(
+            children: [
+              Text('$label   ${labels?[current] ?? current}'),
+              if (vertical)
+                SizedBox(
+                  height: 180,
+                  child: RotatedBox(quarterTurns: 3, child: control),
+                )
+              else
+                control,
+            ],
+          ),
+        );
+      },
     );
   }
 
-  Widget group(String key, List values, List<String> names, List<int> maxima) =>
-      strip([
-        for (int i = 0; i < 4; i++)
-          dial(names[i], values[i], (n) {
+  Widget controls(
+    String key,
+    List values,
+    List<String> names,
+    List<int> maxima,
+  ) {
+    const options = {
+      'Forma': ['SINE', 'TRI', 'RAMP', 'SQR', 'STEP', 'DRIFT'],
+      'Destino': ['PITCH', 'K1', 'K2', 'K3', 'K4', 'LEVEL', 'PAN'],
+      'Tiempo': ['1/32', '1/16', '1/8T', '1/8', '3/16', '1/4', '3/8', '1/2'],
+    };
+    return strip([
+      for (int i = 0; i < 4; i++)
+        slider(
+          names[i],
+          values[i],
+          (n) {
             final next = [...values]..[i] = n;
             if (key == 'fx') {
               change({'op': 'effects', 'fx': next});
             } else {
-              mix(key, next);
+              mix(layer!['id'], key, next);
             }
-          }, max: maxima[i]),
-      ]);
+          },
+          max: maxima[i],
+          labels: options[names[i]],
+        ),
+    ]);
+  }
+
+  Widget pickLayer() => DropdownButton<int>(
+    value: layer?['id'],
+    items: [
+      for (final l in layers)
+        DropdownMenuItem<int>(value: l['id'], child: Text(name(l))),
+    ],
+    onChanged: (id) => setState(() => selected = id),
+  );
+
   Widget arrangement() {
     final arr = m['arrangement'], parts = arr['parts'] as List;
     final count = parts.length;
     section = section.clamp(1, count == 0 ? 1 : count);
-    final enabled = m['layers_enabled'] == true;
-    final solo = layers.any((l) => l['solo']);
+    final enabled = m['layers_enabled'] == true && song;
     Widget op(String label, String type, bool allowed, [int? to]) =>
         OutlinedButton(
-          onPressed: allowed
-              ? () => change({'op': type, 'section': section, 'to': ?to})
+          onPressed: allowed && enabled
+              ? () => widget.work(() async {
+                  await s.revise({'op': type, 'section': section, 'to': ?to});
+                  if (mounted) {
+                    setState(
+                      () => section =
+                          to ?? (type == 'duplicate' ? section + 1 : section),
+                    );
+                  }
+                })
               : null,
           child: Text(label),
         );
     return panel([
       strip([
-        heading('Arreglo'),
         FilterChip(
           label: const Text('SONG'),
-          selected: arr['enabled'],
+          selected: song,
           onSelected: (v) => change({'op': 'song', 'enabled': v}),
         ),
         if (count > 0) ...[
@@ -128,168 +195,251 @@ class _EditorState extends State<Editor> {
           op('Quitar', 'remove', count > 1),
         ],
       ]),
-      if (!enabled)
-        const Text('Capas desactivadas en esta canción.')
-      else if (solo)
-        const Text('Solo activo: tiene prioridad sobre el arreglo.')
-      else
-        Text(
-          arr['enabled']
-              ? 'Pulsa una celda para activar o quitar una capa de esa parte.'
-              : 'SONG desactivado: se escucha una vuelta con los silencios de la mezcla.',
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        child: Text(
+          !m['layers_enabled']
+              ? 'Capas desactivadas · Instrumento actual'
+              : solo
+              ? 'Solo activo · Se conserva el arreglo sin aplicarlo.'
+              : song
+              ? 'Una columna = una vuelta. Pulsa una celda para incluir o quitar una capa.'
+              : 'Una vuelta · Activa SONG para editar el arreglo.',
         ),
-      SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
+      ),
+      if (layers.isNotEmpty)
+        LayoutBuilder(
+          builder: (context, box) {
+            final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            final h = 48 * scale, w = 165 * scale;
+            final size = count == 0
+                ? 48.0
+                : ((box.maxWidth - w) / count)
+                      .clamp(48 * scale, 96 * scale)
+                      .toDouble();
+            final names = Column(
               children: [
-                const SizedBox(width: 160),
-                for (int j = 1; j <= count; j++)
-                  SizedBox(
-                    width: 56,
-                    child: TextButton(
-                      style: TextButton.styleFrom(
-                        backgroundColor: j == section ? Colors.black87 : null,
-                        foregroundColor: j == section ? Colors.white : null,
-                      ),
-                      onPressed: () => setState(() => section = j),
-                      child: Text('$j'),
-                    ),
+                SizedBox(
+                  width: w,
+                  height: h,
+                  child: const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('CAPAS'),
                   ),
-              ],
-            ),
-            for (int i = 0; i < layers.length; i++)
-              Row(
-                children: [
+                ),
+                for (final l in layers)
                   SizedBox(
-                    width: 160,
+                    width: w,
+                    height: h,
                     child: TextButton.icon(
                       style: TextButton.styleFrom(
                         alignment: Alignment.centerLeft,
-                        foregroundColor: inks[i % inks.length],
+                        foregroundColor: ink(l['id']),
                       ),
-                      onPressed: () => setState(() => selected = i),
+                      onPressed: () => setState(() => selected = l['id']),
                       icon: Icon(
-                        i == selected
+                        layer == l
                             ? Icons.radio_button_checked
                             : Icons.radio_button_off,
                         size: 16,
                       ),
-                      label: Text(
-                        layers[i]['instrument'] ?? 'Capa ${layers[i]["id"]}',
-                      ),
+                      label: Text(name(l), overflow: TextOverflow.ellipsis),
                     ),
                   ),
-                  for (int j = 0; j < count; j++)
-                    cell(
-                      i,
-                      j,
-                      parts[j].contains(layers[i]['id']) ||
-                          !arr['known_layers'].contains(layers[i]['id']),
-                      enabled,
+              ],
+            );
+            final matrix = SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Column(
+                children: [
+                  Row(
+                    children: [
+                      for (int j = 1; j <= count; j++)
+                        SizedBox(
+                          width: size,
+                          height: h,
+                          child: TextButton(
+                            style: TextButton.styleFrom(
+                              padding: EdgeInsets.zero,
+                              backgroundColor: j == section
+                                  ? Colors.black87
+                                  : null,
+                              foregroundColor: j == section
+                                  ? Colors.white
+                                  : null,
+                            ),
+                            onPressed: () => setState(() => section = j),
+                            child: Text('$j'),
+                          ),
+                        ),
+                    ],
+                  ),
+                  for (final l in layers)
+                    Row(
+                      children: [
+                        for (int j = 0; j < count; j++)
+                          SizedBox(
+                            width: size,
+                            height: h,
+                            child: cell(
+                              l,
+                              j,
+                              parts[j].contains(l['id']) ||
+                                  !arr['known_layers'].contains(l['id']),
+                              enabled,
+                            ),
+                          ),
+                      ],
                     ),
                 ],
               ),
-          ],
+            );
+            if (box.maxWidth < w + size * 2) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  pickLayer(),
+                  for (int j = 0; j < count; j++)
+                    Row(
+                      children: [
+                        Text('Parte ${j + 1}'),
+                        cell(
+                          layer!,
+                          j,
+                          parts[j].contains(layer!['id']) ||
+                              !arr['known_layers'].contains(layer!['id']),
+                          enabled,
+                        ),
+                      ],
+                    ),
+                ],
+              );
+            }
+            return Row(
+              children: [
+                names,
+                Expanded(child: matrix),
+              ],
+            );
+          },
         ),
-      ),
+      if ((m[m['mode'] == 'loop' ? 'events' : 'steps'] as List? ?? []).any(
+        (e) => e['layer'] == 0,
+      ))
+        const Text(
+          'Sin capa · Estas notas no se filtran por parte ni por Solo.',
+        ),
     ]);
   }
 
-  Widget cell(int i, int j, bool on, bool enabled) {
-    final layer = layers[i];
-    return SizedBox(
-      width: 56,
-      height: 40,
-      child: Padding(
-        padding: const EdgeInsets.all(2),
-        child: IconButton(
-          tooltip: '${layer["instrument"]} · Parte ${j + 1}',
-          isSelected: on,
-          style: IconButton.styleFrom(
-            backgroundColor: on
-                ? inks[i % inks.length]
-                : const Color(0xffe6e9e3),
-            foregroundColor: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(6),
-            ),
-          ),
-          onPressed: enabled
-              ? () {
-                  setState(() {
-                    selected = i;
-                    section = j + 1;
-                  });
-                  change({
-                    'op': 'toggle',
-                    'section': j + 1,
-                    'layer': layer['id'],
-                  });
-                }
-              : null,
-          icon: Icon(
-            on ? Icons.graphic_eq : Icons.remove,
-            size: 17,
-            color: on ? Colors.white : Colors.black26,
-          ),
+  Widget cell(Json l, int j, bool on, bool enabled) {
+    final id = l['id'] as int;
+    final title = 'Capa $id · Parte ${j + 1} · ${on ? "Incluida" : "Excluida"}';
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: IconButton(
+        tooltip: title,
+        isSelected: on,
+        style: IconButton.styleFrom(
+          backgroundColor: on
+              ? ink(id).withValues(alpha: 0.16)
+              : const Color(0xffedf0ee),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
         ),
+        onPressed: enabled
+            ? () => change({'op': 'toggle', 'section': j + 1, 'layer': id})
+            : null,
+        icon: on
+            ? CustomPaint(
+                size: const Size(54, 24),
+                painter: Trace(s.info, id, ink(id)),
+              )
+            : const Icon(Icons.remove, size: 16, color: Colors.black45),
       ),
     );
   }
 
-  Widget mixer() {
-    final l = layers[selected];
+  Widget channel(Json l, {bool vertical = false}) {
+    final id = l['id'] as int;
+    return Column(
+      children: [
+        strip([
+          FilterChip(
+            label: const Text('Solo'),
+            selected: l['solo'],
+            onSelected: (v) => mix(id, 'solo', v),
+          ),
+          FilterChip(
+            label: const Text('Silencio'),
+            selected: l['mute'],
+            onSelected: song || solo ? null : (v) => mix(id, 'mute', v),
+          ),
+        ]),
+        if (song || solo)
+          Text(
+            'Silencio sin efecto · ${solo ? "Solo" : "SONG"}',
+            style: const TextStyle(fontSize: 12),
+          ),
+        slider(
+          'Volumen',
+          100 - l['attenuation'] as int,
+          (v) => mix(id, 'volume', v),
+          vertical: vertical,
+        ),
+      ],
+    );
+  }
+
+  Widget inspector(Json l) {
+    final id = l['id'] as int;
     final palette = s.info['palette'] as List;
     return panel([
+      heading('Capa $id · Sonido'),
+      DropdownButton<int>(
+        isExpanded: true,
+        value: palette.any((p) => p['part'] == l['part']) ? l['part'] : null,
+        items: [
+          for (final p in palette)
+            DropdownMenuItem<int>(value: p['part'], child: Text(p['name'])),
+        ],
+        onChanged: (v) => mix(id, 'part', v!),
+      ),
+      const Text('Timbre compartido por LOOP y STEP'),
+      const SizedBox(height: 8),
       strip([
-        heading('Capa ${l["id"]}'),
-        DropdownButton<int>(
-          value: palette.any((p) => p['part'] == l['part']) ? l['part'] : null,
-          items: [
-            for (final p in palette)
-              DropdownMenuItem<int>(value: p['part'], child: Text(p['name'])),
-          ],
-          onChanged: (v) => mix('part', v!),
-        ),
-        FilterChip(
-          label: const Text('Solo'),
-          selected: l['solo'],
-          onSelected: (v) => mix('solo', v),
-        ),
-        FilterChip(
-          label: const Text('Silencio'),
-          selected: l['mute'],
-          onSelected: m['arrangement']['enabled']
-              ? null
-              : (v) => mix('mute', v),
-        ),
+        for (int i = 0; i < 4; i++)
+          Knob('K${i + 1}', l['knobs'][i], (v) {
+            final next = [...l['knobs']]..[i] = v;
+            mix(id, 'knobs', next);
+          }, key: ValueKey((id, i, s.path))),
+      ]),
+      if (tool != Tool.mix) channel(l),
+      heading('Transponer · ${s.info["modo"] ?? m["mode"]}'),
+      if (m['mode'] == 'step') const Text('Incluye los pasos ocultos'),
+      strip([
         for (final d in [-12, -1, 1, 12])
           OutlinedButton(
             onPressed: () =>
-                command('edit', ['--layer', '${l["id"]}', '--transpose=$d']),
+                command('edit', ['--layer', '$id', '--transpose=$d']),
             child: Text(d < 0 ? '$d' : '+$d'),
           ),
-        dial('Volumen', 100 - l['attenuation'] as int, (v) => mix('volume', v)),
       ]),
-      group(
-        'knobs',
-        l['knobs'],
-        ['K1', 'K2', 'K3', 'K4'],
-        [100, 100, 100, 100],
-      ),
+      const Divider(),
       ExpansionTile(
-        title: const Text('Envolvente y LFO'),
+        title: const Text('ENV · Envolvente'),
         children: [
-          group(
+          controls(
             'adsr',
             l['adsr'],
             ['Ataque', 'Caída', 'Sostenido', 'Liberación'],
             [100, 100, 100, 100],
           ),
-          group(
+        ],
+      ),
+      ExpansionTile(
+        title: const Text('LFO · Modulación'),
+        children: [
+          controls(
             'lfo',
             l['lfo'],
             ['Forma', 'Frecuencia', 'Profundidad', 'Destino'],
@@ -300,164 +450,290 @@ class _EditorState extends State<Editor> {
     ]);
   }
 
-  Widget selectNumber(
-    String name,
-    int value,
-    List<int> values,
-    void Function(int) apply,
-  ) => strip([
-    Text(name),
-    DropdownButton<int>(
-      value: value,
-      items: [
-        for (final v in values) DropdownMenuItem(value: v, child: Text('$v')),
-      ],
-      onChanged: (v) => apply(v!),
-    ),
-  ]);
-  Widget pattern() {
-    final count = s.info['pasos_activos'] as int;
-    step = step.clamp(1, count);
-    final notes = m['steps'] as List;
-    final note = notes
-        .where((v) => v['step'] == step - 1 && v['slot'] == slot - 1)
-        .firstOrNull;
-    final layer = layers.isNotEmpty && m['layers_enabled']
-        ? layers[selected]
-        : null;
-    final args = ['--step', '$step', '--slot', '$slot'];
-    return panel([
-      strip([
-        heading('Secuenciador'),
-        for (final mode in ['loop', 'step'])
-          ChoiceChip(
-            label: Text(mode.toUpperCase()),
-            selected: m['mode'] == mode,
-            onSelected: (_) => sequence('mode', mode),
-          ),
-        dial(
-          'Tempo',
-          m['tempo'],
-          (v) => sequence('tempo', v),
-          min: 40,
-          max: 240,
-        ),
-        dial('Swing', m['swing'], (v) => sequence('swing', v)),
-      ]),
-      if (m['mode'] == 'loop' && layer != null)
-        Roll(
-          layer: layer['id'],
-          ticks: m['loop_ticks'],
-          ink: inks[selected % inks.length],
-          change: change,
-          notes: (s.info['loop_notes'] as List)
-              .cast<Json>()
-              .where((n) => n['layer'] == layer['id'])
-              .toList(),
-        ),
-      if (m['mode'] == 'step') ...[
-        strip([
-          selectNumber('Compases', m['bars'], [
-            1,
-            2,
-            4,
-            8,
-            16,
-            32,
-            64,
-            128,
-          ], (v) => sequence('bars', v)),
-          selectNumber('Rejilla  1 /', [8, 16, 32][m['step_grid']], [
-            8,
-            16,
-            32,
-          ], (v) => sequence('grid', v)),
-          Text('$count pasos activos'),
-        ]),
-        Wrap(
-          spacing: 4,
-          children: [
-            for (int j = 1; j <= count; j++)
-              ChoiceChip(
-                label: Text(
-                  '$j${notes.any((n) => n["step"] == j - 1) ? " •" : ""}',
-                ),
-                selected: j == step,
-                onSelected: (_) => setState(() => step = j),
-              ),
-          ],
-        ),
-        strip([
-          selectNumber('Posición', slot, [
-            1,
-            2,
-            3,
-            4,
-            5,
-            6,
-            7,
-            8,
-          ], (v) => setState(() => slot = v)),
-          Text(
-            note == null
-                ? 'Vacía'
-                : 'Nota ${note["note"]} · Vel. ${note["velocity"]} · Capa ${note["layer"]}',
-          ),
-          dial('Nota MIDI', pitch, (v) => setState(() => pitch = v), max: 127),
-          dial(
-            'Velocidad',
-            velocity,
-            (v) => setState(() => velocity = v),
-            min: 1,
-            max: 127,
-          ),
-          FilledButton(
-            onPressed: () => command('step', [
-              ...args,
-              '--note',
-              '$pitch',
-              '--velocity',
-              '$velocity',
-              '--layer',
-              '${layer?["id"] ?? 0}',
-            ]),
-            child: Text(
-              '${note == null ? "Añadir" : "Sustituir"} · ${layer?["instrument"] ?? "Actual"}',
+  Widget mixer() {
+    final fx = s.info['fx_index'];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (m['layers_enabled'])
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final l in layers)
+                  SizedBox(
+                    width: 210,
+                    child: panel([
+                      ChoiceChip(
+                        label: Text(name(l)),
+                        selected: l == layer,
+                        onSelected: (_) => setState(() => selected = l['id']),
+                      ),
+                      channel(l, vertical: true),
+                    ]),
+                  ),
+              ],
             ),
-          ),
-          TextButton(
-            onPressed: note == null
-                ? null
-                : () => command('step', [...args, '--clear']),
-            child: const Text('Borrar'),
-          ),
+          )
+        else
+          const Text('Capas desactivadas'),
+        panel([
+          heading('FX · Mezcla completa'),
+          if (fx == null)
+            const Text('Banco no disponible')
+          else
+            controls(
+              'fx',
+              m['instruments'][fx]['fx'],
+              ['Eco', 'Tiempo', 'Espacio', 'Tono'],
+              [100, 7, 100, 100],
+            ),
         ]),
+      ],
+    );
+  }
+
+  Future<void> activatePattern(String mode) async {
+    final empty = mode == 'step'
+        ? s.info['notas_STEP'] == 0
+        : s.info['notas_bucle'] == 0;
+    if (empty &&
+        await showDialog<bool>(
+              context: context,
+              builder: (ctx) => AlertDialog(
+                title: Text('${mode.toUpperCase()} no tiene notas activas'),
+                content: const Text(
+                  'La reproducción quedará en silencio. El otro patrón se conserva.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, false),
+                    child: const Text('Cancelar'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Activar'),
+                  ),
+                ],
+              ),
+            ) !=
+            true) {
+      return;
+    }
+    if (mounted) sequence('mode', mode);
+  }
+
+  Widget pattern() {
+    final mode = tool == Tool.loop ? 'loop' : 'step';
+    final active = m['mode'] == mode;
+    final int owner = m['layers_enabled'] ? (layer?['id'] ?? 0) : 0;
+    final count = s.info['pasos_activos'] as int;
+    Widget select(String key, String label, int value, List<int> items) =>
+        strip([
+          Text(label),
+          DropdownButton<int>(
+            value: value,
+            items: [
+              for (final v in items)
+                DropdownMenuItem(value: v, child: Text('$v')),
+            ],
+            onChanged: active ? (v) => sequence(key, v!) : null,
+          ),
+        ]);
+    return panel([
+      if (!active)
+        strip([
+          const Text('Sólo consulta'),
+          FilledButton(
+            onPressed: () => activatePattern(mode),
+            child: Text('Activar ${mode.toUpperCase()} para editar'),
+          ),
+        ])
+      else
+        const Text('Las ediciones afectan a todas las vueltas del patrón.'),
+      const SizedBox(height: 8),
+      if (tool == Tool.loop) ...[
+        FilterChip(
+          label: const Text('Lista de eventos'),
+          selected: events,
+          onSelected: (v) => setState(() => events = v),
+        ),
+        if (events || owner == 0)
+          for (final e in m['events'] ?? [])
+            Text(
+              '${e["tick"]} · ${e["on"] ? "ON" : "OFF"} · ${pitchName(e["note"])} · Vel. ${e["velocity"]} · Capa ${e["layer"]}',
+            )
+        else
+          Roll(
+            layer: owner,
+            ticks: m['loop_ticks'],
+            ink: ink(owner),
+            change: change,
+            editable: active,
+            notes: (s.info['loop_notes'] as List)
+                .cast<Json>()
+                .where((n) => n['layer'] == owner)
+                .toList(),
+          ),
+      ] else ...[
+        strip([
+          select('bars', 'Compases', m['bars'], [1, 2, 4, 8, 16, 32, 64, 128]),
+          select('grid', 'Rejilla 1 /', [8, 16, 32][m['step_grid']], [
+            8,
+            16,
+            32,
+          ]),
+        ]),
+        if (m['step_grid'] == 2) const Text('A 1/32 el swing no tiene efecto.'),
+        StepGrid(
+          key: ValueKey(s.path),
+          music: m,
+          count: count,
+          layer: owner,
+          submit: (args) => command('step', args),
+        ),
       ],
     ]);
   }
 
   @override
-  Widget build(BuildContext context) {
-    final fx = s.info['fx_index'];
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(18),
-      child: Column(
-        children: [
-          arrangement(),
-          if (layers.isNotEmpty && m['layers_enabled']) mixer(),
-          pattern(),
-          if (fx != null)
-            panel([
-              heading('Efectos de la mezcla'),
-              group(
-                'fx',
-                m['instruments'][fx]['fx'],
-                ['Eco', 'Tiempo', 'Espacio', 'Tono'],
-                [100, 7, 100, 100],
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (ctx, box) {
+      final wide =
+          box.maxWidth >= 1200 && MediaQuery.textScalerOf(ctx).scale(14) <= 18;
+      final sound = layer != null && m['layers_enabled'] == true;
+      return Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  strip([
+                    for (final t in Tool.values)
+                      ChoiceChip(
+                        showCheckmark: false,
+                        label: Text(t.title),
+                        selected: tool == t,
+                        onSelected: (_) => setState(() => tool = t),
+                      ),
+                    if (sound) pickLayer(),
+                    if (sound && !wide)
+                      FilterChip(
+                        label: const Text('Sonido'),
+                        selected: showSound,
+                        onSelected: (v) => setState(() => showSound = v),
+                      ),
+                  ]),
+                  const SizedBox(height: 8),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      key: PageStorageKey((s, tool)),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          if (sound && !wide && showSound) inspector(layer!),
+                          switch (tool) {
+                            Tool.song => arrangement(),
+                            Tool.mix => mixer(),
+                            _ => pattern(),
+                          },
+                          if (tool != Tool.mix)
+                            panel([
+                              strip([
+                                slider(
+                                  'Tempo',
+                                  m['tempo'],
+                                  (v) => sequence('tempo', v),
+                                  min: 40,
+                                  max: 240,
+                                ),
+                                slider(
+                                  'Swing',
+                                  m['swing'],
+                                  (v) => sequence('swing', v),
+                                ),
+                                Text(
+                                  m['mode'] == 'loop'
+                                      ? 'El swing no recoloca notas LOOP.'
+                                      : 'STEP · ${s.info["pasos_activos"]} pasos activos',
+                                ),
+                              ]),
+                            ]),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ]),
-        ],
-      ),
+            ),
+            if (sound && wide) ...[
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 310,
+                child: SingleChildScrollView(child: inspector(layer!)),
+              ),
+            ],
+          ],
+        ),
+      );
+    },
+  );
+}
+
+/// Render attacks from the active pattern, not a fictional independent clip.
+class Trace extends CustomPainter {
+  Trace(this.info, this.id, this.color);
+  final Json info;
+  final int id;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final m = info['music'], step = m['mode'] == 'step';
+    final span = (step ? info['pasos_activos'] : m['loop_ticks']) as int;
+    final notes = ((step ? m['steps'] : info['loop_notes']) as List).where(
+      (n) => n['layer'] == id && (!step || n['step'] < span),
     );
+    final pen = Paint()
+      ..color = color
+      ..strokeWidth = 2;
+    if (notes.isEmpty) {
+      canvas.drawLine(
+        Offset(size.width / 2 - 5, 11),
+        Offset(size.width / 2, 16),
+        pen,
+      );
+      canvas.drawLine(
+        Offset(size.width / 2, 16),
+        Offset(size.width / 2 + 7, 7),
+        pen,
+      );
+      return;
+    }
+    final pitches = notes.map<int>((n) => n['note']);
+    final lo = pitches.reduce((a, b) => a < b ? a : b),
+        hi = pitches.reduce((a, b) => a > b ? a : b);
+    for (final n in notes) {
+      final x = size.width * (n[step ? 'step' : 'tick'] as int) / span;
+      final y = hi == lo
+          ? size.height / 2
+          : 2 + (size.height - 4) * (hi - (n['note'] as int)) / (hi - lo);
+      final w =
+          size.width *
+          (step ? 0.85 : (n['release'] == null ? 0 : n['duration'] as int)) /
+          span;
+      canvas.drawLine(
+        Offset(x, y),
+        Offset(x + w.clamp(2.0, size.width), y),
+        pen,
+      );
+    }
   }
+
+  @override
+  bool shouldRepaint(Trace old) =>
+      old.info != info || old.id != id || old.color != color;
 }
