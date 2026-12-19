@@ -164,8 +164,12 @@ enum Songs {
     },
 }
 
+mod catalog;
+
 #[derive(Subcommand)]
 enum Library {
+    #[command(flatten)]
+    Catalog(catalog::Action),
     /// Incorporar una imagen a una colección sin sobrescribir las anteriores.
     Add {
         root: PathBuf,
@@ -178,6 +182,7 @@ enum Library {
 
 fn library(action: Library) -> Result<()> {
     match action {
+        Library::Catalog(action) => return catalog::run(action),
         Library::Add {
             root,
             collection,
