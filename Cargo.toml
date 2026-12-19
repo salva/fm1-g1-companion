@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+midir = { version = "0.10", optional = true }
 anyhow = "1"
 clap = { version = "4.5", features = ["derive"] }
 crc32fast = "1"

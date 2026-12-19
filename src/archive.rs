@@ -30,6 +30,18 @@ pub struct Image {
 }
 
 impl Image {
+    #[cfg(feature = "midir")]
+    pub(crate) fn from_g1(bytes: Vec<u8>, mut manifest: Value) -> Self {
+        manifest["schema"] = json!(1);
+        manifest["source"] = json!("G1 USB-MIDI");
+        manifest["sha256"] = json!(digest(&bytes));
+        Self {
+            bytes,
+            manifest,
+            checked: true,
+        }
+    }
+
     pub fn open(path: &Path) -> Result<Self> {
         let file =
             File::open(path).with_context(|| format!("No se puede abrir {}", path.display()))?;
@@ -103,6 +115,15 @@ impl Image {
                     m["schema"] == 1 && m["size"] == SIZE,
                     "Manifiesto incompatible"
                 );
+                if m["source"] == "G1 USB-MIDI" {
+                    ensure!(
+                        m["crc32"] == crc32fast::hash(&bytes)
+                            && m["protocol"] == 1
+                            && m["page_size"] == 256
+                            && m["session"].is_u64(),
+                        "CRC o sesión G1 incorrectos"
+                    );
+                }
                 manifest = m;
             } else {
                 ensure!(

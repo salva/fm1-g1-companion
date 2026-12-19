@@ -13,10 +13,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 #[derive(Parser)]
-#[command(
-    about = "FM-1 H1 · Procesar copias de flash sin conectar el instrumento",
-    version
-)]
+#[command(about = "FM-1 Companion · G1 USB-MIDI y copias de flash H1", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -24,6 +21,19 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[cfg(feature = "midir")]
+    /// Consultar el firmware instalado, versión y capacidades.
+    Info {
+        #[arg(long, default_value = "FM-1")]
+        port: String,
+    },
+    #[cfg(feature = "midir")]
+    /// Descargar la flash de G1 por USB-MIDI sin modificarla.
+    Dump {
+        #[arg(long, default_value = "FM-1")]
+        port: String,
+        output: PathBuf,
+    },
     /// Conservar la imagen y su manifiesto en un ZIP privado.
     Import { source: PathBuf, output: PathBuf },
     /// Validar una imagen usando el JSON de M-Flasher o el manifiesto.
@@ -61,6 +71,27 @@ fn publish(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<(
 fn main() -> Result<()> {
     let cli = Cli::parse();
     let source = match &cli.command {
+        #[cfg(feature = "midir")]
+        Command::Info { port } | Command::Dump { port, .. } => {
+            let mut device = fm1_h1::g1::Device::open(port)?;
+            let info = device.info()?;
+            println!("{}", serde_json::to_string_pretty(&info)?);
+            if let Command::Dump { output, .. } = &cli.command {
+                ensure!(
+                    output.extension().is_some_and(|e| e == "zip"),
+                    "Destino esperado: .zip"
+                );
+                publish(output, |file| {
+                    let image = device.dump(info, |n| {
+                        if n % 131072 == 0 {
+                            eprintln!("{} KiB / 1024 KiB", n / 1024);
+                        }
+                    })?;
+                    image.import(file)
+                })?;
+            }
+            return Ok(());
+        }
         Command::Credits => {
             println!(
                 "H1 {}\n{}\n{}",
@@ -78,7 +109,8 @@ fn main() -> Result<()> {
         | Command::Play { source } => source,
     };
     let image = Image::open(source)?;
-    if image.manifest["source_sha256_matched"] != true {
+    if image.manifest["source_sha256_matched"] != true && image.manifest["source"] != "G1 USB-MIDI"
+    {
         eprintln!("Sin SHA-256 de origen: la integridad previa a la importación es desconocida.");
     }
     match cli.command {
@@ -90,6 +122,8 @@ fn main() -> Result<()> {
             publish(&output, |file| image.import(file))?;
         }
         Command::Credits => unreachable!(),
+        #[cfg(feature = "midir")]
+        Command::Info { .. } | Command::Dump { .. } => unreachable!(),
         Command::Verify { .. } => {
             ensure!(
                 image.checked,

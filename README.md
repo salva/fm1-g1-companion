@@ -2,15 +2,15 @@
 
 Herramientas locales para preservar y reproducir música del M‑VAVE FM‑1 con H1:
 
-* **`fm1-h1` (Rust + C):** extrae la canción completa de una copia de flash
-  y regenera el audio con el motor de H1, sin conectar el instrumento.
+* **`fm1-h1` (Rust + C):** identifica H1/G1, descarga la flash de G1 por
+  USB‑MIDI y extrae canciones de imágenes locales con el motor de H1.
 * **`fm1` (Python):** descarga el bucle activo por USB‑MIDI y permite
   una preescucha genérica. La captura del bucle no incluye el arreglo SONG.
 
 Documentación: [requisitos](docs/SPEC.md) · [arquitectura](docs/ARCHITECTURE.md) ·
 [plan de implementación](docs/PLAN.md) · [decisiones tecnológicas](docs/IMPLEMENTATION-DECISIONS.md).
 
-## Extraer la canción de una copia de M‑Flasher
+## Compilar el Companion
 
 En Linux, con Git, Rust/Cargo (probado con 1.93) y compilador C99. Si falta
 `repos/h1`, obtener el motor fijado por `build.rs` en un checkout nuevo:
@@ -25,14 +25,37 @@ firmware. El motor queda enlazado en el binario: una vez compilado no se
 requieren el checkout, Python ni conexión a Internet.
 
 ```sh
-cargo build --locked --release
-./target/release/fm1-h1 extract backups/flash.zip backups/cancion.zip
+cargo build --locked --release --features midir
 ```
+
+La función `midir` requiere ALSA en Linux (`pkg-config` y `libasound2-dev`
+en Debian/Ubuntu). Omitir `--features midir` para compilar solo las funciones
+offline.
+
+## Consultar la versión y descargar por USB‑MIDI
+
+```sh
+fm=./target/release/fm1-h1
+"$fm" info
+"$fm" dump backups/flash.zip
+"$fm" verify backups/flash.zip
+"$fm" extract backups/flash.zip backups/cancion.zip
+```
+
+`info` obtiene la identidad del instrumento, incluida la versión cuando
+está disponible. Si hay varios puertos, indicar por ejemplo `--port 'G1 FM-1'`.
+`dump` requiere [G1](firmware/g1/README.md). Dejar el instrumento en reposo
+sin grabar ni reproducir, esperar al autoguardado y no tocar el panel durante
+la lectura. El destino se publica tras comprobar cada página, el CRC final
+y la relectura del archivo. H1 original permite capturar el bucle mediante
+`fm1 backup`, pero no la flash por este protocolo.
+
+## Extraer la canción de una imagen local
 
 Como entrada se admite el `.bin` de **1 MiB** de [M‑Flasher](https://github.com/jvitkauskas/m-flasher)
 con su `.json` homónimo al lado, un ZIP que contenga ese par o un ZIP de
-imagen creado mediante `import`. Sustituye las rutas por las tuyas. La
-adquisición de la flash es externa al Companion; véase [preservación inicial](docs/PLAN.md#p0).
+imagen creado mediante `dump` o `import`. Sustituye las rutas por las tuyas.
+Para la primera copia antes de cambiar de firmware, véase [preservación inicial](docs/PLAN.md#p0).
 
 ```sh
 fm=./target/release/fm1-h1
