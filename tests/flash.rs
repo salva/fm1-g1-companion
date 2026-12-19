@@ -443,6 +443,87 @@ fn mixer_remaps_parts_and_arrangement_without_losing_other_layers() {
 }
 
 #[test]
+fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
+    use fm1_h1::project::{convert, RenderInput};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("song.json");
+    let image = Image {
+        bytes: fixture(),
+        manifest: json!({}),
+        checked: false,
+    };
+    let doc = convert(&image).unwrap();
+    let save = |v: &Value| fs::write(&path, serde_json::to_vec(v).unwrap()).unwrap();
+    let apply = |change: Value| {
+        RenderInput::revise(&path, serde_json::from_value(json!([change])).unwrap())
+    };
+    save(&doc);
+    let added =
+        apply(json!({"op":"note","layer":1,"tick":48,"duration":30,"note":60,"velocity":78}))
+            .unwrap();
+    assert_eq!(doc["h1"], added["h1"]);
+    save(&added);
+    let input = RenderInput::open(&path).unwrap();
+    assert_eq!(
+        input.song().unwrap().song(),
+        Song::parse(&image.bytes).unwrap().song()
+    );
+    let notes = input.editor_info().unwrap()["loop_notes"].clone();
+    assert_eq!(notes[2]["duration"], 30);
+    assert!(
+        apply(json!({"op":"note","layer":1,"tick":47,"duration":10,"note":60,"velocity":78}))
+            .is_err()
+    );
+    let changed=apply(json!({"op":"note","layer":1,"event":notes[2]["event"],"tick":53,"duration":19,"note":65,"velocity":80})).unwrap();
+    save(&changed);
+    let input = RenderInput::open(&path).unwrap();
+    let midi = music::midi(&input.song().unwrap(), true).unwrap().0;
+    let smf = Smf::parse(&midi).unwrap();
+    let mut tick = 0;
+    let mut times = vec![];
+    for e in &smf.tracks[1] {
+        tick += e.delta.as_int();
+        if let TrackEventKind::Midi { message, .. } = e.kind {
+            match message {
+                MidiMessage::NoteOn { key, vel } if key.as_int() == 65 => {
+                    times.push((tick, vel.as_int()))
+                }
+                MidiMessage::NoteOff { key, .. } if key.as_int() == 65 => times.push((tick, 0)),
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(times, [(53, 80), (72, 0)]);
+    let wav = dir.path().join("song.wav");
+    assert!(Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        .arg("export")
+        .arg(&path)
+        .arg(&wav)
+        .status()
+        .unwrap()
+        .success());
+    assert!(hound::WavReader::open(wav)
+        .unwrap()
+        .samples::<i32>()
+        .any(|s| s.unwrap() != 0));
+    let removed = apply(json!({"op":"delete_note","layer":1,"event":notes[2]["event"]})).unwrap();
+    assert_eq!(
+        music::midi(&RenderInput::build(&removed).unwrap().song().unwrap(), true)
+            .unwrap()
+            .0,
+        music::midi(&Song::parse(&image.bytes).unwrap(), true)
+            .unwrap()
+            .0
+    );
+    let mut ambiguous = added;
+    ambiguous["music"]["events"][2]["tick"] = json!(49);
+    let events = ambiguous["music"]["events"].as_array_mut().unwrap();
+    events.sort_by_key(|e| e["tick"].as_u64());
+    save(&ambiguous);
+    assert!(apply(json!({"op":"delete_note","layer":1,"event":1})).is_err());
+}
+
+#[test]
 fn odd_meter_step_timing_and_whole_bar_limit() {
     use fm1_h1::project::{convert, RenderInput};
     let mut b = fixture();

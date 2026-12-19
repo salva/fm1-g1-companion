@@ -49,9 +49,29 @@ originales, no las ediciones ni la procedencia.
 
 Para renderizar, el Companion aplica los campos editables a copias en RAM,
 reinterpreta los componentes y exige igualdad con `music`. La lectura está
-limitada a 4 MiB. Cambios de estructura, longitud o número de eventos LOOP,
+limitada a 4 MiB. Cambios de longitud del bucle,
 resolución, capas adicionales y perfiles desconocidos quedan fuera del
 adaptador actual. No se reconstruyen sectores de flash.
+
+## Notas LOOP
+
+`editor-info` añade `loop_notes` con el índice de ataque `event` y de
+liberación `release` en `music.events`, desde 1 y válidos en esa revisión.
+Se emparejan por capa, instrumento y altura. Si `release` es nulo, el
+final no es inequívoco y la nota individual queda protegida. En ese caso
+la barra solo señala el intervalo hasta el siguiente evento de la tecla.
+
+```sh
+fm1-h1 revise origen.json nueva.json '[{"op":"note","layer":1,"tick":48,"duration":20,"note":71,"velocity":77}]'
+```
+
+Para modificar una nota incluye `"event":N` en `note`; para borrarla usa
+`{"op":"delete_note","layer":1,"event":N}`. Reconsulta los índices tras
+insertar, mover o eliminar. Resolución de 96 ticks por negra, inicio desde
+0, duración positiva, fin anterior a `loop_ticks`, velocidad 1–127. Máximo
+2048 eventos contando ataques y liberaciones. Las operaciones del editor
+rechazan nuevos solapamientos de una tecla en una capa. La reordenación
+requiere eventos sin marcas reservadas. La extensión original no cambia.
 
 ## Revisiones de mezcla y arreglo
 

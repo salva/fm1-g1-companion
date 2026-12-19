@@ -126,6 +126,18 @@ pub struct StepEdit {
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Change {
+    Note {
+        layer: u8,
+        event: Option<usize>,
+        tick: u16,
+        duration: u16,
+        note: u8,
+        velocity: u8,
+    },
+    DeleteNote {
+        layer: u8,
+        event: usize,
+    },
     Mix {
         layer: u8,
         volume: Option<u8>,
@@ -251,6 +263,150 @@ fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().context("Se esperaba una lista en el proyecto")
 }
 
+// H1 stores independent attacks and releases, not note IDs. Overlapping
+// attacks of the same key have no unique pairing; leave the cluster intact.
+fn loop_notes(events: &[Value]) -> Vec<Value> {
+    use std::collections::BTreeMap;
+    let mut keys = BTreeMap::new();
+    for (i, e) in events.iter().enumerate() {
+        let key = (e["layer"].as_u64(), e["part"].as_u64(), e["note"].as_u64());
+        keys.entry(key).or_insert_with(Vec::new).push(i);
+    }
+    let mut notes = Vec::new();
+    for indices in keys.values_mut() {
+        indices.sort_by_key(|&i| events[i]["tick"].as_u64());
+        let mut depth = 0;
+        let mut ambiguous = false;
+        for (k, &i) in indices.iter().enumerate() {
+            let e = &events[i];
+            if e["on"] == true {
+                depth += 1;
+                let next = indices.get(k + 1).copied();
+                ambiguous |= depth > 1 || next.is_none_or(|j| events[j]["on"] == true);
+                let start = e["tick"].as_u64().unwrap();
+                let end = next.map(|j| events[j]["tick"].as_u64().unwrap());
+                let release = next
+                    .filter(|_| !ambiguous && end.unwrap() > start)
+                    .map(|j| j + 1);
+                notes.push(json!({"event":i+1,"release":release,"layer":e["layer"],"note":e["note"],
+                    "tick":start,"duration":end.map(|t|t.saturating_sub(start)),"velocity":e["velocity"]}));
+            } else if depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    ambiguous = false;
+                }
+            }
+        }
+    }
+    notes.sort_by_key(|n| n["event"].as_u64());
+    notes
+}
+
+fn edit_loop(
+    m: &mut Value,
+    layer: u8,
+    event: Option<usize>,
+    replacement: Option<(u16, u16, u8, u8)>,
+) -> Result<()> {
+    ensure!(
+        m["mode"] == "loop" && m["layers_enabled"] == true,
+        "Se necesita LOOP con capas activas"
+    );
+    let part = m["layers"][layer_index(m, layer)?]["part"].clone();
+    let ticks = m["loop_ticks"].as_u64().unwrap();
+    let events = m["events"].as_array_mut().context("Faltan eventos")?;
+    if let Some(id) = event {
+        let notes = loop_notes(events);
+        let n = notes
+            .iter()
+            .find(|n| n["event"] == id && n["layer"] == layer)
+            .context("Ataque LOOP inexistente en la capa")?;
+        let off = n["release"]
+            .as_u64()
+            .context("Nota solapada o sin liberación inequívoca")? as usize;
+        if let Some((tick, duration, note, velocity)) = replacement {
+            if n["tick"] == tick && n["duration"] == duration && n["note"] == note {
+                ensure!((1..=127).contains(&velocity), "Velocidad fuera de rango");
+                events[id - 1]["velocity"] = json!(velocity);
+                return Ok(());
+            }
+        }
+        events.remove(off.max(id) - 1);
+        events.remove(off.min(id) - 1);
+    }
+    events.sort_by_key(|e| e["tick"].as_u64());
+    if let Some((tick, duration, note, velocity)) = replacement {
+        let end = u64::from(tick) + u64::from(duration);
+        ensure!(
+            duration > 0 && end < ticks && note <= 127 && (1..=127).contains(&velocity),
+            "Nota, velocidad o duración fuera del bucle"
+        );
+        ensure!(events.len() <= 2046, "Máximo 2048 eventos LOOP");
+        let mut depth = 0;
+        for e in events
+            .iter()
+            .filter(|e| e["layer"] == layer && e["note"] == note)
+        {
+            let at = e["tick"].as_u64().unwrap();
+            if at >= end {
+                break;
+            }
+            ensure!(at <= u64::from(tick), "Se solapan notas de la misma altura");
+            if e["on"] == true {
+                depth += 1;
+            } else if depth > 0 {
+                depth -= 1;
+            }
+        }
+        ensure!(depth == 0, "Se solapan notas de la misma altura");
+        // Release before a simultaneous retrigger. Keep other ties stable.
+        let on = events.partition_point(|e| e["tick"].as_u64().unwrap() <= u64::from(tick));
+        events.insert(on,json!({"tick":tick,"note":note,"on":true,"layer":layer,"part":part,"velocity":velocity}));
+        let off = events.partition_point(|e| e["tick"].as_u64().unwrap() < end);
+        events.insert(
+            off,
+            json!({"tick":end,"note":note,"on":false,"layer":layer,"part":part,"velocity":0}),
+        );
+    }
+    Ok(())
+}
+
+fn resize_loop(record: &mut Vec<u8>, split: usize, events: &[Value]) -> Result<usize> {
+    ensure!(events.len() <= 2048, "Máximo 2048 eventos LOOP");
+    let old = &record[12..split];
+    if old.len() == 8 * events.len()
+        && old
+            .chunks_exact(8)
+            .zip(events)
+            .all(|(e, v)| v["tick"] == word(e) && v["layer"] == e[5] && v["on"] == (e[3] & 1 != 0))
+    {
+        return Ok(split);
+    }
+    ensure!(
+        old.chunks_exact(8).all(|e| e[3] <= 1 && e[7] == 0),
+        "LOOP con marcas reservadas: no se puede reordenar"
+    );
+    let mut data = Vec::with_capacity(events.len() * 8);
+    let mut previous = 0;
+    for v in events {
+        let tick = u16::try_from(v["tick"].as_u64().context("Tick LOOP inválido")?)?;
+        ensure!(tick >= previous, "Los eventos LOOP deben estar ordenados");
+        previous = tick;
+        data.extend_from_slice(&tick.to_le_bytes());
+        data.extend([
+            0,
+            u8::from(v["on"] == true),
+            byte(&v["part"], 144)?,
+            byte(&v["layer"], 16)?,
+            0,
+            0,
+        ]);
+    }
+    record[6..8].copy_from_slice(&(events.len() as u16).to_le_bytes());
+    record.splice(12..split, data);
+    Ok(12 + 8 * events.len())
+}
+
 impl RenderInput {
     pub fn revise(path: &Path, changes: Vec<Change>) -> Result<Value> {
         ensure!(
@@ -263,6 +419,15 @@ impl RenderInput {
         let m = &mut doc["music"];
         for change in changes {
             match change {
+                Change::Note {
+                    layer,
+                    event,
+                    tick,
+                    duration,
+                    note,
+                    velocity,
+                } => edit_loop(m, layer, event, Some((tick, duration, note, velocity)))?,
+                Change::DeleteNote { layer, event } => edit_loop(m, layer, Some(event), None)?,
                 Change::Mix {
                     layer,
                     volume,
@@ -375,6 +540,7 @@ impl RenderInput {
         let song = self.song()?;
         let mut info = song.musical_info();
         info["music"] = musical(&song);
+        info["loop_notes"] = json!(loop_notes(array(&info["music"]["events"])?));
         let current = self.state[5];
         info["fx_index"] = json!((current < 16 && current < self.state[456]).then_some(current));
         info["palette"] = json!((1..=144)
@@ -530,13 +696,10 @@ impl RenderInput {
             "Componentes H1 dañados"
         );
         let original = input.song()?;
-        let split = original.loop_data().len();
+        let original_split = original.loop_data().len();
         let m = &doc["music"];
         let events = array(&m["events"])?;
-        ensure!(
-            events.len() == original.events().count(),
-            "No se admite cambiar la cantidad de eventos en este perfil"
-        );
+        let split = resize_loop(&mut input.record, original_split, events)?;
         input.state[12] = byte(&m["tempo"], 240)?;
         input.state[13] = byte(&m["swing"], 100)?;
         let sg = &mut input.record[split..];
@@ -616,10 +779,10 @@ impl RenderInput {
                 continue;
             }
             let pos = 2060 + 16 * usize::from(id - 1);
-            if initial[split + pos] != s[pos]
-                || initial[split + 524 + i] != s[524 + i]
-                || initial[split + 1548 + i] != id
-                || initial[split + 12 + i] == 0
+            if initial[original_split + pos] != s[pos]
+                || initial[original_split + 524 + i] != s[524 + i]
+                || initial[original_split + 1548 + i] != id
+                || initial[original_split + 12 + i] == 0
             {
                 ensure!(
                     s[pos] != 0 && s[pos] == s[524 + i],
@@ -629,7 +792,11 @@ impl RenderInput {
         }
         for (i, e) in new.events().enumerate().filter(|(_, e)| e[5] > 0) {
             let pos = split + 2060 + 16 * usize::from(e[5] - 1);
-            if initial[pos] != input.record[pos] || initial[12 + 8 * i + 4] != e[4] {
+            if split != original_split
+                || initial[pos] != input.record[pos]
+                || initial[12 + 8 * i + 4] != e[4]
+                || initial[12 + 8 * i + 5] != e[5]
+            {
                 ensure!(
                     input.record[pos] == e[4],
                     "La nota LOOP no pertenece a su capa"
