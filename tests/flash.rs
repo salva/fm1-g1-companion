@@ -54,6 +54,21 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn delivery_counts_masked_attacks_and_exact_pcm_frames() {
+    let bytes = fixture();
+    let song = Song::parse(&bytes).unwrap();
+    let report = music::delivery(&song).unwrap();
+    assert_eq!(report["midi"]["attacks"], 2);
+    assert_eq!(report["midi"]["tracks"], 2);
+    assert_eq!(report["midi"]["rounded_events"], 0);
+    assert_eq!(
+        report["midi_bytes"],
+        music::midi(&song, true).unwrap().0.len()
+    );
+    assert_eq!(report["pcm_bytes"], 44100 * 6);
+}
+
+#[test]
 fn simulation_checks_protected_boundaries_and_result_without_writes() {
     use fm1_h1::archive::simulate;
     use sha2::{Digest, Sha256};

@@ -12,6 +12,7 @@ import 'editor.dart';
 import 'library.dart';
 import 'capture.dart';
 import 'history.dart';
+import 'delivery.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -127,15 +128,28 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (f != null) await load(f.path);
   }
 
-  Future<void> save(String ext) async {
+  Future<void> save([bool project = false]) async {
+    final s = session!;
+    final ext = await chooseDelivery(context, s, project: project);
+    if (ext == null) return;
     final dest = await getSaveLocation(
       suggestedName: 'cancion.$ext',
       confirmButtonText: 'Guardar copia',
     );
     if (dest == null) return;
     final file = dest.path.endsWith('.$ext') ? dest.path : '${dest.path}.$ext';
-    await run([ext == 'json' ? 'save' : 'export', session!.path, file]);
-    message('Guardado: $file');
+    await s.check(s.index);
+    await run([project ? 'save' : 'export', s.path, file]);
+    try {
+      if (project) {
+        await s.inspect(file);
+      } else {
+        await verifyDelivery(File(file), s.info['delivery'], ext == 'wav');
+      }
+    } catch (e) {
+      throw Exception('Archivo publicado, verificación pendiente: $file · $e');
+    }
+    message('Guardado y reabierto: $file');
   }
 
   Future<void> capture() async {
@@ -351,7 +365,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             work(choose),
         if (s != null) ...{
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
-              work(() => save('json')),
+              work(() => save(true)),
+          const SingleActivator(LogicalKeyboardKey.keyE, control: true): () =>
+              work(save),
           if (s.parent != null)
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
                 work(() => s.jump(s.parent!)),
@@ -445,27 +461,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                         action(
                           'Guardar copia',
                           Icons.save_outlined,
-                          () => save('json'),
+                          () => save(true),
                         ),
-                        PopupMenuButton<String>(
-                          enabled: !busy,
-                          tooltip: 'Exportar',
-                          onSelected: (ext) => work(() => save(ext)),
-                          itemBuilder: (_) => [
-                            for (final ext in ['mid', 'wav'])
-                              PopupMenuItem(
-                                value: ext,
-                                child: Text('Exportar ${ext.toUpperCase()}'),
-                              ),
-                          ],
-                          icon: compact ? const Icon(Icons.ios_share) : null,
-                          child: compact
-                              ? null
-                              : const Padding(
-                                  padding: EdgeInsets.all(10),
-                                  child: Text('Exportar ↗'),
-                                ),
-                        ),
+                        action('Exportar', Icons.ios_share, save),
                       ],
                     ],
                   ),

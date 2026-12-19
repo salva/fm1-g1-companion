@@ -175,6 +175,32 @@ fn midi_tick(time: u64) -> u32 {
 
 /// One pass with all layers for the raw loop, or one traversal of SONG.
 pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
+    let (data, report) = encode(song, arranged)?;
+    Ok((data, report.attacks))
+}
+
+#[derive(Default, serde::Serialize)]
+struct Delivery {
+    tracks: usize,
+    attacks: usize,
+    retriggers: usize,
+    rounded_events: usize,
+    reused_channels: usize,
+}
+
+/// Run the actual encoder so preview and export cannot disagree on masking,
+/// rounding or the channel assigned to a track.
+pub fn delivery(song: &Song) -> Result<serde_json::Value> {
+    let (data, report) = encode(song, true)?;
+    let pcm_bytes = song.frames() * 6;
+    Ok(serde_json::json!({
+        "midi":report, "midi_bytes":data.len(), "pcm_bytes":pcm_bytes,
+        "wav_supported":pcm_bytes + 128 < u32::MAX as u64,
+        "engine":ENGINE, "frames":song.frames(),
+    }))
+}
+
+fn encode(song: &Song, arranged: bool) -> Result<(Vec<u8>, Delivery)> {
     let masks = if arranged {
         song.masks()
     } else {
@@ -209,7 +235,11 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
             }
         })
         .collect();
-    let mut notes = 0;
+    let mut report = Delivery {
+        tracks: groups.len(),
+        reused_channels: groups.len().saturating_sub(15),
+        ..Delivery::default()
+    };
     for (i, (layer, mut events)) in groups.into_iter().enumerate() {
         events.sort_by_key(|e| e.time);
         let ch = (i % 15) as u8;
@@ -235,10 +265,15 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
             for e in &events {
                 let at = midi_tick(base + e.time);
                 let key = e.note.into();
-                if held.remove(&key) {
+                let releasing = held.remove(&key);
+                if (releasing || e.velocity.is_some()) && (base + e.time) % 10000 != 0 {
+                    report.rounded_events += 1;
+                }
+                if releasing {
                     send(at, MidiMessage::NoteOff { key, vel: 0.into() });
                 }
                 if let Some(velocity) = e.velocity {
+                    report.retriggers += usize::from(releasing);
                     let vel = if velocity == 0 { 127 } else { velocity };
                     send(
                         at,
@@ -248,7 +283,7 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
                         },
                     );
                     held.insert(key);
-                    notes += 1;
+                    report.attacks += 1;
                 }
             }
             for key in held {
@@ -263,5 +298,5 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
     }
     let mut data = vec![];
     smf.write_std(&mut data)?;
-    Ok((data, notes))
+    Ok((data, report))
 }
