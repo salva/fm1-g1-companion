@@ -176,7 +176,7 @@ fn entry(zip: &mut ZipWriter<&mut File>, name: &str, data: &[u8]) -> Result<()> 
 
 pub fn recover(image: &Image, id: &str, file: &mut File) -> Result<Value> {
     let (mut info, data, split) = Inventory::scan(&image.bytes)?.select(id)?;
-    if info["completa"] == true && info["modo"] == "LOOP" {
+    if info["completa"] == true {
         return extract(image, file);
     }
     info["flash_sha256"] = image.manifest["sha256"].clone();
@@ -185,9 +185,6 @@ pub fn recover(image: &Image, id: &str, file: &mut File) -> Result<Value> {
     let mut sums = String::new();
     let meta = serde_json::to_vec_pretty(&info)?;
     let mut files = vec![("registro.bin", data), ("registro.json", meta.as_slice())];
-    if info["completa"] == true {
-        files.push(("state.h1h1", Song::parse(&image.bytes)?.state()));
-    }
     if let Some(at) = split {
         files.extend([("loop.h1lp", &data[..at]), ("song.h1sg", &data[at..])]);
     }

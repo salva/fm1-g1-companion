@@ -45,7 +45,7 @@ enum Command {
     },
     /// Convertir la canción vigente de una imagen en un proyecto autónomo.
     Project { source: PathBuf, output: PathBuf },
-    /// Crear una revisión de una capa de LOOP sin sobrescribir el proyecto.
+    /// Editar la capa de LOOP o STEP activa sin sobrescribir el proyecto.
     Edit {
         source: PathBuf,
         output: PathBuf,
@@ -57,6 +57,41 @@ enum Command {
         knob: Option<u8>,
         #[arg(long, requires = "knob")]
         value: Option<u8>,
+    },
+    /// Cambiar el secuenciador, tempo, swing o longitud del patrón STEP.
+    #[command(group(clap::ArgGroup::new("changes").required(true).multiple(true).args(["mode","tempo","swing","bars","grid"])))]
+    Sequence {
+        source: PathBuf,
+        output: PathBuf,
+        #[arg(long,value_parser=["loop","step"])]
+        mode: Option<String>,
+        #[arg(long)]
+        tempo: Option<u8>,
+        #[arg(long)]
+        swing: Option<u8>,
+        #[arg(long)]
+        bars: Option<u8>,
+        /// Denominador: 8, 16 o 32.
+        #[arg(long)]
+        grid: Option<u8>,
+    },
+    /// Activar STEP y poner o borrar una nota. Pasos y posiciones desde 1.
+    Step {
+        source: PathBuf,
+        output: PathBuf,
+        #[arg(long)]
+        step: u8,
+        #[arg(long, default_value_t = 1)]
+        slot: u8,
+        #[arg(long, required_unless_present = "clear")]
+        note: Option<u8>,
+        #[arg(long,conflicts_with_all=["note","velocity","layer"])]
+        clear: bool,
+        #[arg(long, default_value_t = 127)]
+        velocity: u8,
+        /// Capa existente o 0 para el instrumento actual.
+        #[arg(long, default_value_t = 0)]
+        layer: u8,
     },
     /// Conservar la imagen y su manifiesto en un ZIP privado.
     Import { source: PathBuf, output: PathBuf },
@@ -217,6 +252,45 @@ fn save_project(path: &Path, doc: &serde_json::Value) -> Result<()> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Sequence {
+        source,
+        output,
+        mode,
+        tempo,
+        swing,
+        bars,
+        grid,
+    } = cli.command
+    {
+        let change = project::SequenceEdit {
+            step_mode: mode.map(|s| s == "step"),
+            tempo,
+            swing,
+            bars,
+            grid,
+        };
+        return save_project(&output, &RenderInput::sequence(&source, change)?);
+    }
+    if let Command::Step {
+        source,
+        output,
+        step,
+        slot,
+        note,
+        velocity,
+        layer,
+        ..
+    } = cli.command
+    {
+        let change = project::StepEdit {
+            step,
+            slot,
+            note,
+            velocity,
+            layer,
+        };
+        return save_project(&output, &RenderInput::step(&source, change)?);
+    }
     if let Command::Edit {
         source,
         output,
@@ -239,7 +313,10 @@ fn main() -> Result<()> {
         return library(action);
     }
     let source = match &cli.command {
-        Command::Library { .. } | Command::Edit { .. } => unreachable!(),
+        Command::Library { .. }
+        | Command::Edit { .. }
+        | Command::Step { .. }
+        | Command::Sequence { .. } => unreachable!(),
         #[cfg(feature = "midir")]
         Command::Info { port } | Command::Dump { port, .. } | Command::Capture { port, .. } => {
             if let Command::Capture { project, .. } = &cli.command {
@@ -346,6 +423,8 @@ fn main() -> Result<()> {
             publish(&output, |file| image.import(file))?;
         }
         Command::Credits
+        | Command::Step { .. }
+        | Command::Sequence { .. }
         | Command::Library { .. }
         | Command::Edit { .. }
         | Command::Inspect { .. }

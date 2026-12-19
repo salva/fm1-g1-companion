@@ -177,9 +177,202 @@ fn project_honors_song_precedence_and_rejects_bad_native_components() {
     assert_eq!(doc["music"]["steps"][0]["note"], 60);
     assert_eq!(doc["music"]["mode"], "step");
     let input = RenderInput::build(&doc).unwrap();
-    assert!(music::midi(&input.song().unwrap(), true).is_err());
+    assert_eq!(music::midi(&input.song().unwrap(), true).unwrap().1, 1);
     doc["h1"]["record"] = json!([72, 49, 76, 80, 2]);
     assert!(RenderInput::build(&doc).is_err());
+}
+
+#[test]
+fn step_chords_swing_song_and_non_destructive_mode_switch() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(root.join("a.bin"), fixture()).unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+            .args(args)
+            .current_dir(root)
+            .output()
+            .unwrap()
+    };
+    let ok = |args: &[&str]| {
+        let output = run(args);
+        assert!(
+            output.status.success(),
+            "{args:?}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    ok(&["project", "a.bin", "loop.json"]);
+    ok(&[
+        "sequence",
+        "loop.json",
+        "grid.json",
+        "--grid",
+        "8",
+        "--bars",
+        "1",
+        "--swing",
+        "50",
+        "--tempo",
+        "120",
+    ]);
+    ok(&[
+        "step",
+        "grid.json",
+        "one.json",
+        "--step",
+        "1",
+        "--note",
+        "60",
+        "--layer",
+        "1",
+        "--velocity",
+        "73",
+    ]);
+    ok(&[
+        "step",
+        "one.json",
+        "chord.json",
+        "--step",
+        "1",
+        "--slot",
+        "8",
+        "--note",
+        "64",
+        "--layer",
+        "1",
+    ]);
+    ok(&[
+        "step",
+        "chord.json",
+        "two.json",
+        "--step",
+        "2",
+        "--note",
+        "70",
+        "--layer",
+        "2",
+    ]);
+    ok(&[
+        "edit",
+        "two.json",
+        "step.json",
+        "--layer",
+        "2",
+        "--transpose",
+        "2",
+    ]);
+    ok(&["export", "step.json", "step.mid"]);
+    ok(&["export", "step.json", "step.wav"]);
+    let bytes = fs::read(root.join("step.mid")).unwrap();
+    let smf = Smf::parse(&bytes).unwrap();
+    assert_eq!(smf.tracks[0].last().unwrap().delta.as_int(), 768);
+    let mut notes = Vec::new();
+    for track in smf.tracks.iter().skip(1) {
+        let mut tick = 0;
+        for event in track {
+            tick += event.delta.as_int();
+            if let TrackEventKind::Midi { message, .. } = event.kind {
+                match message {
+                    MidiMessage::NoteOn { key, vel } => {
+                        notes.push((tick, key.as_int(), vel.as_int()))
+                    }
+                    MidiMessage::NoteOff { key, .. } => notes.push((tick, key.as_int(), 0)),
+                    _ => panic!("Unexpected MIDI event"),
+                }
+            }
+        }
+    }
+    // At 50% swing the pair is 56.16 + 39.84 ticks; gate is 85%.
+    assert_eq!(
+        notes,
+        [
+            (0, 60, 73),
+            (0, 64, 127),
+            (48, 60, 0),
+            (48, 64, 0),
+            (440, 72, 127),
+            (474, 72, 0)
+        ]
+    );
+    let mut audio = hound::WavReader::open(root.join("step.wav")).unwrap();
+    assert_eq!(audio.duration(), 44100 * 4);
+    assert!(audio.samples::<i32>().any(|s| s.unwrap() != 0));
+    ok(&[
+        "step",
+        "step.json",
+        "clear.json",
+        "--step",
+        "1",
+        "--slot",
+        "8",
+        "--clear",
+    ]);
+    ok(&["sequence", "clear.json", "back.json", "--mode", "loop"]);
+    ok(&["export", "back.json", "back.mid"]);
+    assert_eq!(
+        fs::read(root.join("back.mid")).unwrap(),
+        music::midi(&Song::parse(&fixture()).unwrap(), true)
+            .unwrap()
+            .0
+    );
+    for args in [
+        vec![
+            "step",
+            "grid.json",
+            "bad.json",
+            "--step",
+            "9",
+            "--note",
+            "1",
+        ],
+        vec![
+            "step",
+            "grid.json",
+            "bad.json",
+            "--step",
+            "1",
+            "--note",
+            "128",
+        ],
+        vec!["sequence", "step.json", "bad.json", "--bars", "3"],
+        vec!["sequence", "step.json", "bad.json", "--swing", "101"],
+    ] {
+        assert!(!run(&args).status.success());
+    }
+    assert!(!root.join("bad.json").exists());
+}
+
+#[test]
+fn odd_meter_step_timing_and_whole_bar_limit() {
+    use fm1_h1::project::{convert, RenderInput};
+    let mut b = fixture();
+    let base = 0xc8100;
+    let sg = base + 44;
+    b[sg + 4] = 1;
+    b[sg + 6] = 4; // 7/8
+    let crc = hash(&b[base..base + 2396]);
+    b[0xc800c..0xc8010].copy_from_slice(&crc.to_le_bytes());
+    let image = Image {
+        bytes: b,
+        manifest: json!({}),
+        checked: false,
+    };
+    let mut doc = convert(&image).unwrap();
+    doc["music"]["swing"] = json!(100);
+    let input = RenderInput::build(&doc).unwrap();
+    let song = input.song().unwrap();
+    assert_eq!(song.step_count(), 7);
+    // Each pass has 336 + 16.32 ticks; round only the cumulative MIDI time.
+    let bytes = music::midi(&song, true).unwrap().0;
+    let smf = Smf::parse(&bytes).unwrap();
+    assert_eq!(smf.tracks[0].last().unwrap().delta.as_int(), 705);
+    doc["music"]["bars"] = json!(128);
+    doc["music"]["step_grid"] = json!(2);
+    let input = RenderInput::build(&doc).unwrap();
+    let song = input.song().unwrap();
+    assert_eq!(song.step_count(), 56); // 2 whole bars, no swing at 1/32
+    assert_eq!(song.frames(), 44100 * 7);
 }
 
 #[test]

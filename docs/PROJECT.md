@@ -26,7 +26,9 @@ los sonidos de H1. El WAV es la mezcla estéreo a 44,1 kHz y 24 bits.
   envolvente, LFO, efectos `[echo,time,space,tone]`, arpegiador y atenuación.
 * `steps` guarda las posiciones ocupadas (`step` y `slot` desde cero,
   `note`, `velocity`, `part`, `layer`); `step_grid` conserva el selector
-  de rejilla. `arrangement.enabled` activa SONG. Cada entrada de `parts`
+  de rejilla (0, 1, 2 para 1/8, 1/16, 1/32). `bars` indica los compases
+  pedidos, potencias de dos de 1 a 128; si falta en un proyecto anterior
+  se lee de H1SG. `arrangement.enabled` activa SONG. Cada entrada de `parts`
   contiene los identificadores de capa de una vuelta. Las capas ausentes de
   `known_layers` atraviesan todas las partes. La selección solo tiene prioridad.
 * `h1`: extensión de reproducción del perfil `H1@144e131`. `state` es el
@@ -38,8 +40,8 @@ los sonidos de H1. El WAV es la mezcla estéreo a 44,1 kHz y 24 bits.
 
 ## Límites de la primera versión
 
-`edit` transpone los eventos ON y OFF de la capa indicada o cambia sus
-controles 1–4 (0–100), sobre LOOP con capas habilitadas. Cada salida es un
+`edit` transpone las notas del modo elegido en la capa indicada o cambia sus
+controles 1–4 (0–100), con capas habilitadas. Cada salida es un
 archivo nuevo. El adaptador también admite en `music` tempo 40–240, altura
 y velocidad de eventos y atenuación de capa 0–100. Al modificar JSON a mano
 hay que mantener emparejados ON y OFF. La suma de la extensión protege los
@@ -47,7 +49,23 @@ originales, no las ediciones ni la procedencia.
 
 Para renderizar, el Companion aplica los campos editables a copias en RAM,
 reinterpreta los componentes y exige igualdad con `music`. La lectura está
-limitada a 4 MiB. Cambios de estructura, longitud, número de eventos,
+limitada a 4 MiB. Cambios de estructura, longitud o número de eventos LOOP,
 resolución, capas adicionales y perfiles desconocidos quedan fuera del
-adaptador actual. STEP puede conservarse y consultarse, pero aún no se
-exporta ni reproduce. No se reconstruyen sectores de flash.
+adaptador actual. No se reconstruyen sectores de flash.
+
+## Tiempo y edición STEP
+
+`step` y `slot` en JSON empiezan en 0. La lista se ordena por paso y
+posición sin duplicados. Admite 64 pasos de ocho notas MIDI (0–127),
+velocidades de 1 a 127. En origen H1 guarda nota + 1 y velocidad 0
+significa 127. Acortar el patrón oculta las posiciones posteriores sin
+borrarlas; transponer una capa afecta también a sus pasos ocultos.
+
+Como en `core/synth.c`, se divide por dos la cantidad de compases hasta
+que quepan compases completos en 64 pasos. Cada paso dura 48, 24 o 12 ticks.
+En 1/8 y 1/16 el swing alarga el primero de cada par y acorta el segundo
+en un 0,34 % por unidad de swing (0–100). La nota dura el 85 % del paso.
+En patrones impares la siguiente vuelta vuelve a empezar por un paso largo.
+El SMF redondea tiempos absolutos a ticks enteros y representa las notas
+del patrón, no la interpretación del arpegiador. El WAV usa el secuenciador
+del motor C con la duración del patrón por el número de partes de SONG.

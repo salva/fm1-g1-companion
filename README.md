@@ -59,6 +59,28 @@ poner su primer control en 70. Los controles se numeran del 1 al 4.
 "$fm" play backups/mezcla.json
 ```
 
+### Editar el secuenciador STEP
+
+`sequence` configura el patrón. `step` activa STEP y coloca, sustituye o
+borra una nota sin cambiar las notas de LOOP. Ejemplo de acorde en el primer
+paso, usando dos de las ocho posiciones disponibles:
+
+```sh
+"$fm" sequence backups/toma.json backups/base.json --mode step --bars 1 --grid 16 --tempo 120 --swing 25
+"$fm" step backups/base.json backups/nota.json --step 1 --note 60 --velocity 96
+"$fm" step backups/nota.json backups/acorde.json --step 1 --slot 2 --note 64
+"$fm" inspect backups/acorde.json
+"$fm" export backups/acorde.json backups/acorde.mid
+"$fm" export backups/acorde.json backups/acorde.wav
+"$fm" step backups/acorde.json backups/una.json --step 1 --slot 2 --clear
+"$fm" sequence backups/acorde.json backups/vuelta.json --mode loop
+```
+
+Los pasos y posiciones de la CLI empiezan en 1. `--slot` vale 1 por
+defecto. La nota usa el instrumento actual salvo que indiques una capa
+existente con `--layer`. Para transponer una capa del patrón usa `edit`
+en modo STEP. `inspect` muestra la longitud efectiva en `pasos_activos`.
+
 ## Consultar la versión y descargar por USB‑MIDI
 
 ```sh
@@ -137,9 +159,10 @@ antes de empezar otra, guarda una copia con `dump` y añádela a la biblioteca.
 El registro circular del FM‑1 es interno y no equivale a una lista de canciones.
 
 **Compatibilidad actual:** selección del estado A/B v9 y registro circular
-vigente con H1LP v2 y H1SG de 2352 bytes. Reproducción y extracción para modo
-LOOP con o sin SONG. El patrón STEP se conserva en H1SG, pero con STEP activo
-`songs extract` conserva los componentes originales sin MIDI ni WAV. Se pueden archivar imágenes
+vigente con H1LP v2 y H1SG de 2352 bytes. Reproducción y extracción para
+LOOP y STEP con o sin SONG. En el ZIP de extracción, `cancion.mid` y
+`cancion.wav` siguen el modo activo; `loop.mid` y `loop.syx` siguen
+representando exclusivamente el bucle. Se pueden archivar imágenes
 sin perfil musical reconocido. No se escribe en el FM‑1.
 
 ## Descargar solo el bucle por USB‑MIDI

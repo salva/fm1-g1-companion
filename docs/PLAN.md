@@ -36,6 +36,12 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   Cambiar solo el primer control de esa capa modificó el PCM. Esto comprueba
   la conversión frente al motor local, no la fidelidad respecto a la placa.
 
+* P5 · STEP: edición de notas y acordes, rejilla, compases, tempo, swing,
+  escucha y exportación locales. Pruebas sintéticas de máscaras SONG,
+  7/8, límite de 64 pasos y duración PCM. En una copia del proyecto real,
+  LOOP → STEP con nota en capa 1 → LOOP reproduce el MIDI y WAV iniciales
+  byte a byte. Falta comparar con una ejecución física del patrón.
+
 ## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
 
 1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.

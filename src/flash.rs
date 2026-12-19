@@ -143,10 +143,6 @@ impl<'a> Inventory<'a> {
                         Ok(song) => {
                             info["completa"] = json!(true);
                             info["estado"] = song.describe()["estado"].clone();
-                            if song.song()[4] == 1 {
-                                info["limitacion"] =
-                                    json!("STEP: componentes originales sin MIDI ni WAV");
-                            }
                         }
                         Err(e) => info["limitacion"] = json!(e.to_string()),
                     }
@@ -217,9 +213,16 @@ fn components(d: &[u8]) -> Result<usize> {
         "Arreglo SONG incorrecto"
     );
     ensure!(
-        sg[4] <= 1 && sg[6] < 5 && sg[10] <= 1,
+        sg[4] <= 1 && sg[5] <= 7 && sg[6] < 5 && sg[8] <= 2 && sg[10] <= 1,
         "Ajustes de secuenciador no válidos"
     );
+    for i in 0..512 {
+        ensure!(
+            sg[12 + i] == 0 || (sg[12 + i] <= 128 && sg[1036 + i] <= 127 && sg[1548 + i] <= 16),
+            "Nota STEP fuera de rango en el paso {}",
+            i / 8 + 1
+        );
+    }
     for e in d[12..split].chunks_exact(8) {
         ensure!(
             u16_at(e, 0) < u16_at(d, 8) && e[2] < 128 && e[5] <= 16 && e[6] < 128,
@@ -236,6 +239,7 @@ impl<'a> Song<'a> {
             "Estado no compatible: se requiere H1 v9"
         );
         ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
+        ensure!(state.data[13] <= 100, "Swing fuera de rango");
         Ok(Self {
             state,
             record,
@@ -289,9 +293,48 @@ impl<'a> Song<'a> {
     pub fn layers(&self) -> impl Iterator<Item = &[u8]> {
         self.song()[2060..2316].chunks_exact(16)
     }
+    pub fn is_step(&self) -> bool {
+        self.song()[4] == 1
+    }
+
+    // Same whole-bar reduction as step_bars() in H1. Slots past the
+    // playing length stay in the document when the user shortens a pattern.
+    pub fn step_count(&self) -> usize {
+        let (num, den) = self.meter();
+        let per_bar = 384 * usize::from(num) / usize::from(den) / self.grid_ticks();
+        let mut bars = 1usize << self.song()[5];
+        while bars * per_bar > 64 {
+            bars /= 2;
+        }
+        bars * per_bar
+    }
+
+    fn grid_ticks(&self) -> usize {
+        [48, 24, 12][self.song()[8] as usize]
+    }
+
+    // Units of 1/10000 tick keep H1's 0.34 * swing/100 exact, even
+    // across repeated odd-length patterns (e.g. seven eighth notes).
+    pub(crate) fn step_time(&self, index: usize) -> u64 {
+        let swing = if self.song()[8] < 2 {
+            u64::from(self.state()[13]) * 34
+        } else {
+            0
+        };
+        self.grid_ticks() as u64 * (index as u64 * 10000 + (index % 2) as u64 * swing)
+    }
+
+    pub(crate) fn pass_time(&self) -> u64 {
+        if self.is_step() {
+            self.step_time(self.step_count())
+        } else {
+            u64::from(self.ticks()) * 10000
+        }
+    }
+
     pub fn frames(&self) -> u64 {
-        (44100 * 60 * u64::from(self.ticks()) * self.masks().len() as u64)
-            .div_ceil(96 * u64::from(self.bpm()))
+        (44100 * 60 * self.pass_time() * self.masks().len() as u64)
+            .div_ceil(10000 * 96 * u64::from(self.bpm()))
     }
 
     // Same precedence as lay_hush_set(): disabled layers, solo, SONG, mute.
@@ -352,11 +395,14 @@ impl<'a> Song<'a> {
             .collect::<Vec<_>>();
         json!({
             "bpm":self.bpm(),"compas":format!("{num}/{den}"),"ticks_bucle":self.ticks(),
-            "duracion_segundos":(self.song()[4]==0).then(|| self.frames() as f64 / 44100.0),
+            "duracion_segundos":self.frames() as f64 / 44100.0,
+            "pasos_activos":self.step_count(),"ticks_por_paso":self.grid_ticks(),"swing":self.state()[13],
             "notas_bucle":self.events().filter(|e|e[3]&1!=0).count(),
-            "notas_STEP":self.song()[12..524].iter().filter(|&&v|v!=0).count(),
+            "notas_STEP":self.song()[12..12+8*self.step_count()].iter().filter(|&&v|v!=0).count(),
             "capas":self.layers().enumerate().filter(|(_,l)|l[0]>0).map(|(i,l)|json!({
-                "capa":i+1,"parte":l[0],"instrumento":instrument(l[0]),"notas":self.events().filter(|e|e[5] as usize==i+1 && e[3]&1!=0).count()
+                "capa":i+1,"parte":l[0],"instrumento":instrument(l[0]),"notas":if self.is_step(){
+                    (0..8*self.step_count()).filter(|&j|self.song()[12+j]!=0 && self.song()[1548+j] as usize==i+1).count()
+                }else{self.events().filter(|e|e[5] as usize==i+1 && e[3]&1!=0).count()}
             })).collect::<Vec<_>>(),
             "modo":if self.song()[4]==0 {"LOOP"} else {"STEP"},
             "SONG":{"activo":self.song()[2316]==1,"capas_por_parte":layers},

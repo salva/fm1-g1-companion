@@ -66,7 +66,7 @@ fn musical(song: &Song) -> Value {
         "ppq":96,"tempo":song.bpm(),"meter":[num,den],"swing":state[13],"tune":state[14],
         "mode":if s[4]==0{"loop"}else{"step"},"loop_ticks":song.ticks(),"events":events,
         "layers_enabled":s[10]!=0,"layers":layers,"instruments":instruments,
-        "step_grid":s[8],"steps":steps,
+        "bars":1u16<<s[5],"step_grid":s[8],"steps":steps,
         "arrangement":{"enabled":s[2316]!=0,"known_layers":layer_ids(word(&s[2318..])),"parts":parts}
     })
 }
@@ -104,6 +104,49 @@ pub struct RenderInput {
     record: Vec<u8>,
 }
 
+pub struct SequenceEdit {
+    pub step_mode: Option<bool>,
+    pub tempo: Option<u8>,
+    pub swing: Option<u8>,
+    pub bars: Option<u8>,
+    pub grid: Option<u8>,
+}
+
+pub struct StepEdit {
+    pub step: u8,
+    pub slot: u8,
+    pub note: Option<u8>,
+    pub velocity: u8,
+    pub layer: u8,
+}
+
+// Keep untouched slots byte-identical (including H1's zero velocity
+// sentinel). Only slots removed from the document are cleared.
+fn apply_steps(s: &mut [u8], steps: &[Value]) -> Result<()> {
+    let mut used = [false; 512];
+    for event in steps {
+        let i = usize::from(byte(&event["step"], 63)?) * 8 + usize::from(byte(&event["slot"], 7)?);
+        ensure!(!used[i], "Posición STEP duplicada");
+        used[i] = true;
+        let velocity = byte(&event["velocity"], 127)?;
+        ensure!(velocity > 0, "Velocidad STEP entre 1 y 127");
+        s[12 + i] = byte(&event["note"], 127)? + 1;
+        s[524 + i] = byte(&event["part"], 144)?;
+        if s[1036 + i] != 0 || velocity != 127 {
+            s[1036 + i] = velocity;
+        }
+        s[1548 + i] = byte(&event["layer"], 16)?;
+    }
+    for (i, present) in used.into_iter().enumerate() {
+        if !present && s[12 + i] != 0 {
+            for base in [12, 524, 1036, 1548] {
+                s[base + i] = 0;
+            }
+        }
+    }
+    Ok(())
+}
+
 fn byte(v: &Value, max: u8) -> Result<u8> {
     let n = v.as_u64().context("Se esperaba un entero sin signo")?;
     ensure!(n <= max as u64, "Valor fuera de rango: {n} > {max}");
@@ -134,9 +177,14 @@ impl RenderInput {
         let mut doc = Self::read(path)?;
         Self::build(&doc)?;
         ensure!(
-            doc["music"]["mode"] == "loop" && doc["music"]["layers_enabled"] == true,
-            "Se necesita LOOP con capas activas"
+            doc["music"]["layers_enabled"] == true,
+            "Se necesitan capas activas"
         );
+        let notes = if doc["music"]["mode"] == "step" {
+            "steps"
+        } else {
+            "events"
+        };
         let tracks = doc["music"]["layers"]
             .as_array_mut()
             .context("Faltan capas")?;
@@ -153,7 +201,7 @@ impl RenderInput {
         }
         if transpose != 0 {
             let mut found = false;
-            for event in doc["music"]["events"]
+            for event in doc["music"][notes]
                 .as_array_mut()
                 .context("Faltan eventos")?
             {
@@ -167,8 +215,77 @@ impl RenderInput {
                     found = true;
                 }
             }
-            ensure!(found, "La capa no tiene eventos LOOP");
+            ensure!(found, "La capa no tiene notas en el modo elegido");
         }
+        Self::build(&doc)?;
+        Ok(doc)
+    }
+
+    pub fn sequence(path: &Path, change: SequenceEdit) -> Result<Value> {
+        let mut doc = Self::read(path)?;
+        Self::build(&doc)?;
+        let m = &mut doc["music"];
+        if let Some(step) = change.step_mode {
+            m["mode"] = json!(if step { "step" } else { "loop" });
+        }
+        if let Some(t) = change.tempo {
+            m["tempo"] = json!(t);
+        }
+        if let Some(s) = change.swing {
+            m["swing"] = json!(s);
+        }
+        if let Some(b) = change.bars {
+            m["bars"] = json!(b);
+        }
+        if let Some(g) = change.grid {
+            m["step_grid"] = json!([8, 16, 32]
+                .iter()
+                .position(|&n| n == g)
+                .context("Rejilla: 8, 16 o 32")?);
+        }
+        Self::build(&doc)?;
+        Ok(doc)
+    }
+
+    pub fn step(path: &Path, edit: StepEdit) -> Result<Value> {
+        let mut doc = Self::read(path)?;
+        let input = Self::build(&doc)?;
+        let song = input.song()?;
+        ensure!(
+            (1..=song.step_count()).contains(&usize::from(edit.step))
+                && (1..=8).contains(&edit.slot),
+            "Paso esperado: 1–{}; posición: 1–8",
+            song.step_count()
+        );
+        let step = edit.step - 1;
+        let slot = edit.slot - 1;
+        let part = if edit.layer == 0 {
+            0
+        } else {
+            ensure!(song.song()[10] == 1, "Capas desactivadas");
+            let l = song
+                .layers()
+                .nth(usize::from(edit.layer - 1))
+                .context("Capa fuera de rango")?;
+            ensure!(instrument(l[0]).is_some(), "Capa sin instrumento válido");
+            l[0]
+        };
+        let steps = doc["music"]["steps"]
+            .as_array_mut()
+            .context("Falta patrón STEP")?;
+        let position = steps
+            .iter()
+            .position(|v| v["step"] == step && v["slot"] == slot);
+        if let Some(i) = position {
+            steps.remove(i);
+        }
+        if let Some(note) = edit.note {
+            steps.push(json!({"step":step,"slot":slot,"note":note,"velocity":edit.velocity,"part":part,"layer":edit.layer}));
+            steps.sort_by_key(|v| (v["step"].as_u64(), v["slot"].as_u64()));
+        } else {
+            ensure!(position.is_some(), "La posición ya está vacía");
+        }
+        doc["music"]["mode"] = json!("step");
         Self::build(&doc)?;
         Ok(doc)
     }
@@ -196,6 +313,23 @@ impl RenderInput {
             "No se admite cambiar la cantidad de eventos en este perfil"
         );
         input.state[12] = byte(&m["tempo"], 240)?;
+        input.state[13] = byte(&m["swing"], 100)?;
+        let sg = &mut input.record[split..];
+        sg[4] = match m["mode"].as_str() {
+            Some("step") => 1,
+            Some("loop") => 0,
+            _ => anyhow::bail!("Modo de secuenciador desconocido"),
+        };
+        if let Some(bars) = m.get("bars") {
+            let bars = byte(bars, 128)?;
+            ensure!(
+                bars.is_power_of_two(),
+                "Compases: 1, 2, 4, 8, 16, 32, 64 o 128"
+            );
+            sg[5] = bars.ilog2() as u8;
+        }
+        sg[8] = byte(&m["step_grid"], 2)?;
+        apply_steps(sg, array(&m["steps"])?)?;
         for (e, v) in input.record[12..split].chunks_exact_mut(8).zip(events) {
             e[2] = byte(&v["note"], 127)?;
             let velocity = byte(&v["velocity"], 127)?;
@@ -218,8 +352,13 @@ impl RenderInput {
             layer[14] = byte(&track["attenuation"], 100)?;
         }
         // Never silently ignore a requested edit, including unknown fields.
+        let mut actual = musical(&input.song()?);
+        // Early song/1 files kept the bar selector only in H1SG.
+        if m.get("bars").is_none() {
+            actual.as_object_mut().unwrap().remove("bars");
+        }
         ensure!(
-            musical(&input.song()?) == *m,
+            actual == *m,
             "Edición no representable por el adaptador H1; no se ha sustituido por el original"
         );
         Ok(input)

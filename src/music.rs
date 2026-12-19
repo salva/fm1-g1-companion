@@ -53,10 +53,6 @@ unsafe extern "C" {
 }
 
 pub fn wav(song: &Song, output: impl Write + Seek) -> Result<()> {
-    ensure!(
-        song.song()[4] == 0,
-        "STEP activo: el render actual requiere modo LOOP"
-    );
     let frames = song.frames();
     ensure!(
         frames * 6 + 128 < u32::MAX as u64,
@@ -112,18 +108,83 @@ fn meta(delta: u32, msg: MetaMessage<'static>) -> TrackEvent<'static> {
     }
 }
 
+struct Event {
+    time: u64,
+    note: u8,
+    velocity: Option<u8>,
+}
+
+fn track_id(layer: u8, part: u8) -> i16 {
+    if layer == 0 {
+        -i16::from(part)
+    } else {
+        i16::from(layer)
+    }
+}
+
+fn pattern(song: &Song, step: bool) -> BTreeMap<i16, Vec<Event>> {
+    let mut tracks = BTreeMap::<i16, Vec<Event>>::new();
+    if !step {
+        for e in song.events() {
+            tracks.entry(track_id(e[5], e[4])).or_default().push(Event {
+                time: u64::from(u16::from_le_bytes([e[0], e[1]])) * 10000,
+                note: e[2],
+                velocity: (e[3] & 1 != 0).then_some(e[6]),
+            });
+        }
+        return tracks;
+    }
+    let s = song.song();
+    for i in 0..song.step_count() {
+        let start = song.step_time(i);
+        let off = start + (song.step_time(i + 1) - start) * 85 / 100;
+        for j in i * 8..i * 8 + 8 {
+            let Some(note) = s[12 + j].checked_sub(1) else {
+                continue;
+            };
+            let part = s[524 + j];
+            let id = s[1548 + j];
+            let layer =
+                if s[10] != 0 && id != 0 && part != 0 && s[2060 + 16 * usize::from(id - 1)] == part
+                {
+                    id
+                } else {
+                    0
+                };
+            let events = tracks
+                .entry(track_id(layer, if s[10] == 0 { 0 } else { part }))
+                .or_default();
+            events.push(Event {
+                time: start,
+                note,
+                velocity: Some(s[1036 + j]),
+            });
+            events.push(Event {
+                time: off,
+                note,
+                velocity: None,
+            });
+        }
+    }
+    tracks
+}
+
+fn midi_tick(time: u64) -> u32 {
+    ((time + 5000) / 10000) as u32
+}
+
 /// One pass with all layers for the raw loop, or one traversal of SONG.
 pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
-    ensure!(
-        !arranged || song.song()[4] == 0,
-        "STEP activo: MIDI de LOOP no representa la canción"
-    );
     let masks = if arranged {
         song.masks()
     } else {
         vec![u16::MAX]
     };
-    let ticks = u32::from(song.ticks());
+    let ticks = if arranged {
+        song.pass_time()
+    } else {
+        u64::from(song.ticks()) * 10000
+    };
     let mut smf = Smf::new(Header::new(Format::Parallel, Timing::Metrical(96.into())));
     let (num, den) = song.meter();
     smf.tracks.push(vec![
@@ -132,17 +193,12 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
             MetaMessage::Tempo((60_000_000 / u32::from(song.bpm())).into()),
         ),
         meta(0, MetaMessage::TimeSignature(num, den.ilog2() as u8, 24, 8)),
-        meta(ticks * masks.len() as u32, MetaMessage::EndOfTrack),
+        meta(
+            midi_tick(ticks * masks.len() as u64),
+            MetaMessage::EndOfTrack,
+        ),
     ]);
-    let mut groups = BTreeMap::<i16, Vec<&[u8]>>::new();
-    for e in song.events() {
-        let key = if e[5] == 0 {
-            -(e[4] as i16)
-        } else {
-            i16::from(e[5])
-        };
-        groups.entry(key).or_default().push(e);
-    }
+    let groups = pattern(song, arranged && song.is_step());
     let names: Vec<_> = groups
         .keys()
         .map(|&layer| {
@@ -155,7 +211,7 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
         .collect();
     let mut notes = 0;
     for (i, (layer, mut events)) in groups.into_iter().enumerate() {
-        events.sort_by_key(|e| u16::from_le_bytes([e[0], e[1]]));
+        events.sort_by_key(|e| e.time);
         let ch = (i % 15) as u8;
         let channel = (ch + u8::from(ch >= 9)).into();
         let mut track = vec![TrackEvent {
@@ -167,7 +223,7 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
             if layer > 0 && mask & (1 << (layer - 1)) == 0 {
                 continue;
             }
-            let base = pass as u32 * ticks;
+            let base = pass as u64 * ticks;
             let mut held = BTreeSet::new();
             let mut send = |at: u32, message: MidiMessage| {
                 track.push(TrackEvent {
@@ -177,13 +233,13 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
                 last = at;
             };
             for e in &events {
-                let at = base + u32::from(u16::from_le_bytes([e[0], e[1]]));
-                let key = e[2].into();
+                let at = midi_tick(base + e.time);
+                let key = e.note.into();
                 if held.remove(&key) {
                     send(at, MidiMessage::NoteOff { key, vel: 0.into() });
                 }
-                if e[3] & 1 != 0 {
-                    let vel = if e[6] == 0 { 127 } else { e[6] };
+                if let Some(velocity) = e.velocity {
+                    let vel = if velocity == 0 { 127 } else { velocity };
                     send(
                         at,
                         MidiMessage::NoteOn {
@@ -196,7 +252,10 @@ pub fn midi(song: &Song, arranged: bool) -> Result<(Vec<u8>, usize)> {
                 }
             }
             for key in held {
-                send(base + ticks, MidiMessage::NoteOff { key, vel: 0.into() });
+                send(
+                    midi_tick(base + ticks),
+                    MidiMessage::NoteOff { key, vel: 0.into() },
+                );
             }
         }
         track.push(meta(0, MetaMessage::EndOfTrack));
