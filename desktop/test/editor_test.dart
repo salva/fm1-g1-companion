@@ -69,6 +69,39 @@ class Fixture extends Session {
 }
 
 void main() {
+  testWidgets('shortening STEP warns about hidden notes before committing', (
+    tester,
+  ) async {
+    final s = Fixture();
+    s.info['step_options'] = {
+      'bars': {'1': 8, '2': 16},
+    };
+    s.info['pasos_activos'] = 16;
+    s.music['bars'] = 2;
+    s.music['steps'] = [
+      <String, dynamic>{
+        'note': 72,
+        'velocity': 64,
+        'layer': 2,
+        'step': 15,
+        'slot': 1,
+      },
+    ];
+    await tester.pumpWidget(
+      MaterialApp(home: Scaffold(body: Editor(s, (task) => task()))),
+    );
+    await tester.tap(find.text('Pasos · STEP'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButton<int>).at(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('1').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('ocultarán 1'), findsOneWidget);
+    expect(s.command, isNull);
+    await tester.tap(find.text('Acortar'));
+    await tester.pumpAndSettle();
+    expect(s.command, ['sequence', '--bars', '1']);
+  });
   testWidgets(
     'keyboard list resolves sorted attacks to one-based event IDs at large text',
     (tester) async {

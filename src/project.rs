@@ -540,6 +540,7 @@ impl RenderInput {
         let song = self.song()?;
         let mut info = song.musical_info();
         info["delivery"] = crate::music::delivery(&song)?;
+        info["step_options"] = song.step_options();
         info["music"] = musical(&song);
         info["loop_notes"] = json!(loop_notes(array(&info["music"]["events"])?));
         let current = self.state[5];

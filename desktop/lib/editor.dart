@@ -421,9 +421,17 @@ class _EditorState extends State<Editor> {
   Widget inspector(Json l) {
     final id = l['id'] as int;
     final palette = s.info['palette'] as List;
+    final step = m['mode'] == 'step';
+    final notes = (m[step ? 'steps' : 'events'] as List).where(
+      (e) => e['layer'] == id && (step || e['on']),
+    );
+    final hidden = step
+        ? notes.where((e) => e['step'] >= s.info['pasos_activos']).length
+        : 0;
     return panel([
       heading('Capa $id · Sonido'),
       DropdownButton<int>(
+        hint: Text('Código ${l["part"]} · desconocido'),
         isExpanded: true,
         value: palette.any((p) => p['part'] == l['part']) ? l['part'] : null,
         items: [
@@ -443,7 +451,11 @@ class _EditorState extends State<Editor> {
       ]),
       if (tool != Tool.mix) channel(l),
       heading('Transponer · ${s.info["modo"] ?? m["mode"]}'),
-      if (m['mode'] == 'step') const Text('Incluye los pasos ocultos'),
+      Text(
+        notes.isEmpty
+            ? 'Sin notas en este patrón'
+            : '${notes.length} notas${step ? " · incluye $hidden ocultas" : ""}',
+      ),
       strip([
         for (final d in [-12, -1, 1, 12])
           OutlinedButton(
@@ -451,8 +463,9 @@ class _EditorState extends State<Editor> {
               minimumSize: const Size(56, 36),
               padding: const EdgeInsets.symmetric(horizontal: 10),
             ),
-            onPressed: () =>
-                command('edit', ['--layer', '$id', '--transpose=$d']),
+            onPressed: notes.isEmpty
+                ? null
+                : () => command('edit', ['--layer', '$id', '--transpose=$d']),
             child: Text(d < 0 ? '$d' : '+$d'),
           ),
       ]),
@@ -460,6 +473,13 @@ class _EditorState extends State<Editor> {
       ExpansionTile(
         title: const Text('ENV · Envolvente'),
         children: [
+          Semantics(
+            label: 'Esquema de la envolvente, sin escala temporal',
+            child: CustomPaint(
+              size: const Size(236, 76),
+              painter: Envelope(l['adsr'], ink(id)),
+            ),
+          ),
           controls(
             'adsr',
             l['adsr'],
@@ -512,6 +532,7 @@ class _EditorState extends State<Editor> {
           const Text('Capas desactivadas'),
         panel([
           heading('FX · Mezcla completa'),
+          if (fx != null) Text('Banco ${fx + 1} · Tono neutro: 50'),
           if (fx == null)
             const Text('Banco no disponible')
           else
@@ -556,6 +577,37 @@ class _EditorState extends State<Editor> {
     if (mounted) sequence('mode', mode);
   }
 
+  Future<void> resizePattern(String key, int value) async {
+    final int count = s.info['step_options'][key]['$value'];
+    final current = s.info['pasos_activos'];
+    final hidden = (m['steps'] as List)
+        .where((n) => n['step'] >= count && n['step'] < current)
+        .length;
+    if (count < current) {
+      final accept = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Acortar STEP de $current a $count pasos'),
+          content: Text(
+            'Se ocultarán $hidden notas. Se conservan en el proyecto y volverán al ampliar el patrón.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Acortar'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || accept != true) return;
+    }
+    sequence(key, value);
+  }
+
   Widget pattern() {
     final mode = tool == Tool.loop ? 'loop' : 'step';
     final active = m['mode'] == mode;
@@ -570,7 +622,9 @@ class _EditorState extends State<Editor> {
               for (final v in items)
                 DropdownMenuItem(value: v, child: Text('$v')),
             ],
-            onChanged: active ? (v) => sequence(key, v!) : null,
+            onChanged: active && s.info['step_options'] != null
+                ? (v) => resizePattern(key, v!)
+                : null,
           ),
         ]);
     return panel([
@@ -777,6 +831,39 @@ class _EditorState extends State<Editor> {
       );
     },
   );
+}
+
+class Envelope extends CustomPainter {
+  Envelope(this.values, this.color);
+  final List values;
+  final Color color;
+  @override
+  void paint(Canvas canvas, Size size) {
+    final a = (values[0] as int) + 1,
+        d = (values[1] as int) + 1,
+        r = (values[3] as int) + 1;
+    final scale = (size.width - 8) / (a + d + r + 60);
+    final base = size.height - 4;
+    final sustain = base - (base - 4) * (values[2] as int) / 100;
+    final path = Path()
+      ..moveTo(4, base)
+      ..lineTo(4 + a * scale, 4)
+      ..lineTo(4 + (a + d) * scale, sustain)
+      ..lineTo(4 + (a + d + 60) * scale, sustain)
+      ..lineTo(size.width - 4, base);
+    canvas.drawPath(path, Paint()..color = color.withValues(alpha: .12));
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2,
+    );
+  }
+
+  @override
+  bool shouldRepaint(Envelope old) =>
+      old.values != values || old.color != color;
 }
 
 /// Render attacks from the active pattern, not a fictional independent clip.

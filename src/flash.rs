@@ -300,13 +300,29 @@ impl<'a> Song<'a> {
     // Same whole-bar reduction as step_bars() in H1. Slots past the
     // playing length stay in the document when the user shortens a pattern.
     pub fn step_count(&self) -> usize {
+        self.steps_for(1usize << self.song()[5], self.grid_ticks())
+    }
+
+    fn steps_for(&self, mut bars: usize, grid_ticks: usize) -> usize {
         let (num, den) = self.meter();
-        let per_bar = 384 * usize::from(num) / usize::from(den) / self.grid_ticks();
-        let mut bars = 1usize << self.song()[5];
+        let per_bar = 384 * usize::from(num) / usize::from(den) / grid_ticks;
         while bars * per_bar > 64 {
             bars /= 2;
         }
         bars * per_bar
+    }
+
+    pub(crate) fn step_options(&self) -> Value {
+        let mut options = json!({"grid":{}, "bars":{}});
+        for division in [8, 16, 32] {
+            options["grid"][division.to_string()] =
+                json!(self.steps_for(1usize << self.song()[5], 384 / division));
+        }
+        for i in 0..=7 {
+            let bars = 1usize << i;
+            options["bars"][bars.to_string()] = json!(self.steps_for(bars, self.grid_ticks()));
+        }
+        options
     }
 
     fn grid_ticks(&self) -> usize {

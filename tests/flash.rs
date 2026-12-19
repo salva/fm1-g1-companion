@@ -567,6 +567,10 @@ fn odd_meter_step_timing_and_whole_bar_limit() {
     let input = RenderInput::build(&doc).unwrap();
     let song = input.song().unwrap();
     assert_eq!(song.step_count(), 56); // 2 whole bars, no swing at 1/32
+    let info = input.editor_info().unwrap();
+    assert_eq!(info["compases_efectivos"], 2);
+    assert_eq!(info["step_options"]["bars"]["1"], 28);
+    assert_eq!(info["step_options"]["grid"]["8"], 56);
     assert_eq!(song.frames(), 44100 * 7);
 }
 
