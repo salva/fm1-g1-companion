@@ -85,6 +85,78 @@ pub struct Device {
     output: MidiOutputConnection,
     rx: Receiver<Vec<u8>>,
     token: u32,
+    // Drop after both connections.
+    #[cfg(target_os = "linux")]
+    _lease: linux::Lease,
+}
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use std::{
+        fs::{File, OpenOptions},
+        os::unix::fs::OpenOptionsExt,
+        path::Path,
+    };
+
+    // ALSA sequencer appends client:port to both midir and RtMidi names.
+    // Unknown aliases must exclude even clients that resolved their pair.
+    pub struct Lease {
+        _pair: Option<File>,
+        _backend: File,
+    }
+
+    pub fn acquire(root: &Path, name: &str) -> Result<Lease> {
+        let pair = name.rsplit_once(' ').and_then(|(_, suffix)| {
+            let (c, p) = suffix.split_once(':')?;
+            Some((c.parse::<u8>().ok()?, p.parse::<u8>().ok()?))
+        });
+        let lock = |key: &str, shared: bool| -> Result<File> {
+            let path = root.join(format!("fm1-alsa-v1-{key}.lock"));
+            // Stable flock inodes, never unlink. Read-only suffices on Linux.
+            let file = match OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o444)
+                .open(&path)
+            {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => OpenOptions::new()
+                    .read(true)
+                    .custom_flags(0x20000 | 0x800)
+                    .open(path)?, // O_NOFOLLOW | O_NONBLOCK
+                other => other?,
+            };
+            ensure!(file.metadata()?.is_file(), "Reserva MIDI incorrecta");
+            if shared {
+                file.try_lock_shared()
+            } else {
+                file.try_lock()
+            }
+            .context("Puerto MIDI ocupado. Cierra la otra consulta o captura.")?;
+            Ok(file)
+        };
+        let backend = lock("all", pair.is_some())?;
+        let pair = pair
+            .map(|(c, p)| lock(&format!("{c}-{p}"), false))
+            .transpose()?;
+        Ok(Lease {
+            _backend: backend,
+            _pair: pair,
+        })
+    }
+
+    #[test]
+    fn aliases_and_unknown_ports_exclude_each_other() {
+        let root = tempfile::tempdir().unwrap();
+        let take = |name| acquire(root.path(), name);
+        let first = take("FM 014:0").unwrap();
+        assert!(take("alias 14:0").is_err());
+        assert!(take("other 15:0").is_ok());
+        assert!(take("unknown").is_err());
+        drop(first);
+        let _global = take("unknown").unwrap();
+        assert!(take("FM 14:0").is_err());
+    }
 }
 
 #[test]
@@ -123,15 +195,26 @@ impl Device {
     }
 
     pub fn open(port: &str) -> Result<Self> {
+        Self::connect(port, false)
+    }
+
+    pub fn open_exact(port: &str) -> Result<Self> {
+        Self::connect(port, true)
+    }
+
+    fn connect(port: &str, exact: bool) -> Result<Self> {
         let mut input = MidiInput::new("Companion in")?;
         input.ignore(Ignore::None);
         let output = MidiOutput::new("Companion out")?;
-        let names: Vec<_> = input
+        let mut names: Vec<_> = input
             .ports()
             .into_iter()
             .filter_map(|p| input.port_name(&p).ok().map(|name| (name, p)))
             .filter(|(name, _)| name.to_lowercase().contains(&port.to_lowercase()))
             .collect();
+        if exact || names.iter().any(|(name, _)| name == port) {
+            names.retain(|(name, _)| name == port);
+        }
         ensure!(
             !port.is_empty() && names.len() == 1,
             "Se requiere un único puerto MIDI para {port:?}: {} coincidencias",
@@ -144,6 +227,8 @@ impl Device {
             .filter(|p| output.port_name(p).ok().as_ref() == Some(name))
             .collect();
         ensure!(dest.len() == 1, "Sin salida MIDI inequívoca para {name}");
+        #[cfg(target_os = "linux")]
+        let lease = linux::acquire(std::path::Path::new("/tmp"), name)?;
         let (tx, rx) = sync_channel(16);
         let conn = input
             .connect(
@@ -167,6 +252,8 @@ impl Device {
             output,
             rx,
             token,
+            #[cfg(target_os = "linux")]
+            _lease: lease,
         })
     }
 
@@ -250,45 +337,97 @@ impl Device {
 
     pub fn dump(
         &mut self,
-        mut info: Value,
-        progress: impl Fn(usize) -> Result<()>,
+        info: Value,
+        progress: impl FnMut(usize) -> Result<()>,
     ) -> Result<Image> {
-        ensure!(
-            info["flash_read"] == true
-                && info["protocol"] == 1
-                && info["size"] == SIZE
-                && info["page_size"] == PAGE,
-            "El dispositivo no ofrece lectura de flash G1 v1"
-        );
-        let result = (|| {
-            progress(0)?;
-            ensure!(
-                self.command(b'B', 0)?.is_empty(),
-                "Inicio de sesión incorrecto"
-            );
-            let mut bytes = Vec::with_capacity(SIZE);
-            for i in 0..SIZE / PAGE {
-                let data = self.command(b'R', i)?;
-                ensure!(data.len() == PAGE, "Tamaño incorrecto en página {i}");
-                bytes.extend(data);
-                progress(bytes.len())?;
+        read_session(self.token, info, progress, |op, index| {
+            if op != b'A' {
+                return self.command(op, index);
             }
-            let end = self.command(b'E', 0)?;
-            let crc = crc32fast::hash(&bytes);
-            ensure!(
-                end.len() == 8
-                    && end[..4] == (SIZE as u32).to_le_bytes()
-                    && end[4..] == crc.to_le_bytes(),
-                "Longitud o CRC final incorrecto"
-            );
-            info["crc32"] = json!(crc);
-            info["saved_unix"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
-            info["session"] = json!(self.token);
-            Ok(Image::from_g1(bytes, info))
-        })();
-        if result.is_err() {
-            let _ = self.output.send(&request(b'A', self.token, 0));
+            let abort = request(b'A', self.token, 0);
+            let released = self.ask(&abort, |f| response(&abort, f));
+            if !matches!(released, Ok(Some((0 | 2, _)))) {
+                // G1 expires after >5000 ms without progress, even if the
+                // cable disappears and the abort ACK cannot reach us.
+                std::thread::sleep(Duration::from_millis(5100));
+                bail!("Sin confirmación de liberación; se esperó la caducidad G1");
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
+fn read_session(
+    token: u32,
+    mut info: Value,
+    mut progress: impl FnMut(usize) -> Result<()>,
+    mut command: impl FnMut(u8, usize) -> Result<Vec<u8>>,
+) -> Result<Image> {
+    ensure!(
+        info["flash_read"] == true
+            && info["protocol"] == 1
+            && info["size"] == SIZE
+            && info["page_size"] == PAGE,
+        "El dispositivo no ofrece lectura de flash G1 v1"
+    );
+    progress(0)?;
+    let result = (|| {
+        ensure!(command(b'B', 0)?.is_empty(), "Inicio de sesión incorrecto");
+        let mut bytes = Vec::with_capacity(SIZE);
+        for i in 0..SIZE / PAGE {
+            let data = command(b'R', i)?;
+            ensure!(data.len() == PAGE, "Tamaño incorrecto en página {i}");
+            bytes.extend(data);
+            progress(bytes.len())?;
         }
-        result
+        let end = command(b'E', 0)?;
+        let crc = crc32fast::hash(&bytes);
+        ensure!(
+            end.len() == 8
+                && end[..4] == (SIZE as u32).to_le_bytes()
+                && end[4..] == crc.to_le_bytes(),
+            "Longitud o CRC final incorrecto"
+        );
+        info["crc32"] = json!(crc);
+        info["saved_unix"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
+        info["session"] = json!(token);
+        Ok(Image::from_g1(bytes, info))
+    })();
+    if result.is_err() {
+        if let Err(e) = command(b'A', 0) {
+            return result.context(e);
+        }
+    }
+    result
+}
+
+#[test]
+fn disconnect_cancel_and_lost_end_ack_never_produce_an_image() {
+    for stop in ["cable", "cancel", "ack"] {
+        let mut ops = Vec::new();
+        let info = json!({"flash_read":true,"protocol":1,"size":SIZE,"page_size":PAGE});
+        let result = read_session(
+            1,
+            info,
+            |n| {
+                ensure!(stop != "cancel" || n != PAGE, "cancel");
+                Ok(())
+            },
+            |op, i| {
+                ops.push(op);
+                match op {
+                    b'R' if i == 2 && stop == "cable" => bail!("disconnect"),
+                    b'R' => Ok(vec![0; PAGE]),
+                    b'E' => bail!("lost ACK"),
+                    _ => Ok(vec![]),
+                }
+            },
+        );
+        assert!(result.is_err());
+        assert_eq!(ops.last(), Some(&b'A'));
+        assert_eq!(
+            ops.iter().filter(|&&op| op == b'E').count(),
+            usize::from(stop == "ack")
+        );
     }
 }

@@ -1,3 +1,5 @@
+#[cfg(all(feature = "midir", target_os = "linux"))]
+mod transfer;
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use fm1_h1::{
@@ -34,6 +36,14 @@ enum Command {
     Info {
         #[arg(long, default_value = "FM-1")]
         port: String,
+        /// Reconciliar un trabajo local sin consultar MIDI.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        recover: Option<String>,
+        /// Requerir el nombre completo previamente enumerado.
+        #[cfg(target_os = "linux")]
+        #[arg(long)]
+        exact: bool,
     },
     #[cfg(feature = "midir")]
     /// Descargar la flash de G1 por USB-MIDI sin modificarla.
@@ -41,6 +51,9 @@ enum Command {
         #[arg(long, default_value = "FM-1")]
         port: String,
         output: PathBuf,
+        #[cfg(target_os = "linux")]
+        #[command(flatten)]
+        options: transfer::Options,
     },
     #[cfg(feature = "midir")]
     /// Guardar un volcado privado y convertir la canción vigente a JSON.
@@ -49,6 +62,9 @@ enum Command {
         port: String,
         backup: PathBuf,
         project: PathBuf,
+        #[cfg(target_os = "linux")]
+        #[command(flatten)]
+        options: transfer::Options,
     },
     /// Convertir la canción vigente de una imagen en un proyecto autónomo.
     Project { source: PathBuf, output: PathBuf },
@@ -369,7 +385,19 @@ fn main() -> Result<()> {
         | Command::Edit { .. }
         | Command::Step { .. }
         | Command::Sequence { .. } => unreachable!(),
-        #[cfg(feature = "midir")]
+        #[cfg(all(feature = "midir", target_os = "linux"))]
+        Command::Info { port, recover, exact } => {
+            return transfer::info(port, recover.as_deref(), *exact)
+        }
+        #[cfg(all(feature = "midir", target_os = "linux"))]
+        Command::Dump { port, output, options } => {
+            return transfer::run(port, output, None, options)
+        }
+        #[cfg(all(feature = "midir", target_os = "linux"))]
+        Command::Capture { port, backup, project, options } => {
+            return transfer::run(port, backup, Some(project), options)
+        }
+        #[cfg(all(feature = "midir", not(target_os = "linux")))]
         Command::Info { port } | Command::Dump { port, .. } | Command::Capture { port, .. } => {
             if let Command::Capture { project, .. } = &cli.command {
                 ensure!(
