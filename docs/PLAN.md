@@ -1,0 +1,190 @@
+# Plan de implementación
+
+Objetivo inicial: **preservar la música antes de modificar el dispositivo**.
+El punto de partida es la CLI Python que conserva el bucle `.syx`; no hay
+todavía volcado completo. Este plan desarrolla la [especificación](SPEC.md)
+y aplica la [arquitectura](ARCHITECTURE.md) y las [decisiones de implementación](IMPLEMENTATION-DECISIONS.md).
+
+Hay dos rutas paralelas desde P1: **importar → interpretar → escuchar en
+PC** (P4–P5) y **descargar directamente por MIDI** (P2–P3). Ninguna necesita
+esperar a la escritura (P6) o al despliegue móvil (P7).
+
+Cada etapa termina con evidencia reproducible (revisiones, comandos, resultados
+y limitaciones). Usar datos sintéticos o del simulador en Git. Las capturas
+del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
+
+## P0
+### Preservar el punto de partida y medir los límites · RF‑01, 03, 06, 19
+
+1. Mantener operativa la CLI y probar la reapertura del `.syx` con el FM‑1
+   desconectado. No instalar firmware para obtener la primera copia en el
+   único dispositivo que contiene el original. Si H1 no permite leer la flash,
+   declarar la limitación y usar simulador y equipo de prueba para desarrollar.
+   `ring_start()` de H1 `144e131` borra segmentos no vigentes al arrancar.
+   Una actualización puede destruir historial antes de la primera lectura.
+   El comando MIDI heredado del bucle no resuelve la copia íntegra.
+2. **Copia inicial externa:** verificar primero en un equipo de prueba que
+   la versión instalada permite pasar directamente a modo de descarga de
+   [M‑Flasher](ARCHITECTURE.md#adquisición-previa-con-mflasher) sin arranque
+   normal intermedio. Comprobar efectos de entrada y salida. Distinguir entre
+   preservar la flash tal como está y guardar primero cambios en RAM: cerrar
+   una toma puede escribir y desplazar historial. No forzar ese guardado.
+   Si hay una toma abierta o dudas sobre RAM pendiente, detenerse y resolver
+   qué versión se debe conservar. Usar solo la función de copia completa, sin
+   instalar ni restaurar. Obtener dos lecturas reales independientes sin
+   arrancar H1 entre ellas (no guardar dos veces un búfer en caché).
+   Conservar ambos pares `.bin`/`.json`; validar modelo, SHA‑256 y tamaño
+   de 1.048.576 bytes, comparar bytes y guardar en otro soporte antes de
+   volver al arranque normal. Si no puede demostrarse la adquisición, marcar
+   pendiente la preservación del original y bloquear cambios de firmware en
+   esa unidad. Continuar con datos sintéticos. No confundir stock con H1.
+3. Partir de H1 `144e131`, fm1-base `548a2b0` y BSP `078a38e`; documentar geometría, accesibilidad
+   real de todos los sectores, escritores, efectos del arranque y diferencias
+   entre el simulador y la placa. Medir límites SysEx de entrada y salida,
+   memoria, tiempo de bloqueo y capacidad de compilar el firmware de destino.
+4. Preparar un corpus reproducible: captura heredada de 51 notas, imagen
+   sintética con patrones por sector, casos vacíos y dañados y trazas MIDI
+   fragmentadas. Definir resultados esperados independientemente del lector.
+
+**Salida:** matriz de capacidades y obstáculos, corpus de prueba y
+regresión de Python en verde. Si la lectura física completa no es posible,
+RF‑02 queda bloqueado; un volcado parcial no lo satisface.
+
+## P1
+### Prueba vertical del lenguaje · requiere corpus P0 · RF‑01, 04, 06, 19–21
+
+* Crear una biblioteca Rust independiente de la UI y una CLI Linux. Probar
+  enumeración, conexión inequívoca, captura heredada y validación offline.
+  Comparar bytes, eventos, tempo y errores con el corpus. Mantener Python
+  como herramienta de referencia hasta la paridad de sus comandos.
+* Implementar `import` y `verify` locales antes de exigir la extensión H1.
+  Probar binario solo, par válido, JSON ajeno o corrupto, stock, H1 y
+  formato desconocido. Reusar este almacén para las descargas de P2.
+* **Audio en PC, en paralelo:** compilar el motor C de H1 y generar WAV
+  con estado y canción conocidos del simulador, sin pasar por MIDI ni por
+  TiMidity++. Construir una referencia C de la misma revisión que cargue
+  los blobs y capture PCM de 24 bits antes y después de MASTER sin pasar
+  por el enlace Rust. Comparar A→B→A con arranques limpios, también tras
+  error de carga, cancelación y colas de efectos. Exigir reinicio en proceso
+  para móvil. No declarar fidelidad si solo coincide la salida previa.
+* Reutilizar el núcleo mediante ABI C en una pantalla Flutter Linux que abra la misma
+  captura. Probar en Android e iOS un esqueleto que importe la captura y
+  intercambie SysEx por el adaptador de plataforma, cancele y cierre.
+  Compilar Rust+C para Android ARM64 e iOS físico y generar WAV offline.
+  Registrar SDK, versiones mínimas, dependencias y qué pruebas exigen
+  equipo físico, macOS y Xcode. No esperar a la GUI completa para detectar
+  una dependencia incompatible.
+
+**Salida para P2:** biblioteca y CLI de prueba en Linux sin Python instalado.
+El audio y las pruebas de GUI avanzan en paralelo sin retrasar la copia.
+Exigir evidencia del enlace y registro de riesgos antes de ampliar cada GUI. Sin hardware
+móvil, marcar la plataforma pendiente, no validada. Si falla la frontera
+nativa, resolverla o revisar [la decisión](ARCHITECTURE.md) antes de migrar.
+
+## P2
+### Contrato y simulación de lectura · depende de P0 y P1 · RF‑01–06, 11, 14
+
+* Publicar el contrato de bytes y vectores compartidos: identificación,
+  versiones, sesión, límites, empaquetado, CRC, errores, expiración y cierre.
+  Probar en C y Rust contra vectores calculados independientemente.
+* Implementar `info`, `dump` y `verify` en Rust frente a un dispositivo
+  simulado. Modelar persistencia, cambios pendientes y exclusión de escritores.
+  Ampliar el almacén de P1 con metadatos de sesión y validación de captura
+  nativa sin exigir un formato H1 conocido.
+* Inyectar duplicados, pérdidas, ruido MIDI, sesión antigua, tamaños erróneos,
+  CRC inválido, cancelación, falta de espacio, destino existente, caída del
+  proceso y desconexión incluso al finalizar. Alterar solo los metadatos,
+  intentar editar durante la descarga y medir el cierre frente al timeout.
+
+**Salida:** el binario coincide byte a byte con la entrada del simulador;
+ningún fallo publica una copia incompleta ni pisa una previa. `verify`
+detecta alteraciones sin FM‑1. La sesión caduca y el simulador vuelve a
+guardar normalmente. No hay comandos de escritura.
+
+## P3
+### Primera entrega de flash en Linux · depende de P2 · RF‑01–06, 14
+
+* Implementar el servicio C de solo lectura en un cambio versionado del repo
+  H1, fijar los commits correspondientes en el Companion y probar la misma
+  lógica en host y placa de pruebas. No basar una entrega en cambios locales
+  dentro de `repos/h1/`. Medir rendimiento y ajustar plazos y tamaños.
+* Contrastar con un contenido conocido independiente, incluidos extremos de
+  flash y zonas no musicales. Comprobar que ninguna escritura o limpieza se
+  intercala, que se informa de RAM pendiente y que se recupera el autoguardado
+  tras cancelación, timeout y desconexión.
+
+**Aceptación:** dos descargas completas estables idénticas, verificación
+offline de ambas, cancelación sin publicación y copia anterior intacta.
+Registrar por variante de chip y firmware qué se ha probado. No extrapolar
+al dispositivo original sin resolver antes la preservación de P0.
+
+## P4
+### Recuperar y organizar música · requiere importación P1 · RF‑07–11, 19
+
+* Implementar `inspect`, `songs list` y `songs extract` por perfil. Generar
+  casos de referencia con H1: A/B, registro antiguo, giro de secuencia,
+  toma interrumpida, varias versiones, STEP, SONG y capas. Comparar con
+  la selección de arranque del código real. Separar exploración histórica.
+* Incorporar biblioteca local, revisiones y procedencia por componente.
+  Probar ausencia de estado contemporáneo, versiones desconocidas, pérdida
+  del índice, reimportación y edición sin cambiar el hash del original.
+
+**Salida:** el estado vigente coincide con H1 para los casos compatibles;
+se explican los componentes ausentes y se preservan los archivos desconocidos.
+
+## P5
+### Exportación y audio · requiere lector P4 y motor P1 · RF‑16–18, 20
+
+* Implementar `buildRenderInput` sin codificador de flash. Cambiar una nota
+  y un ajuste de timbre en una revisión, comprobar que el MIDI refleja la
+  nota y que el PCM de escucha y WAV coincide con la referencia editada.
+  Reabrir el original y verificar que no cambió. Probar también el rechazo
+  explícito de una edición incompatible.
+* Igualar MIDI y preescucha del prototipo y probar archivos con un lector
+  independiente. Contrastar tempo, compás, velocidades, capas, patrones STEP,
+  sucesión de partes SONG y límite de canales, incluidos eventos simultáneos.
+  Documentar diferencias de canales, timbres y arreglos.
+* Integrar el motor C y comparar WAV y escucha contra el banco C de P1:
+  tempo, duración, capas, silencios, STEP, SONG y efectos. Fijar antes
+  las tolerancias por plataforma y comprobar reinicio entre dos canciones.
+
+**Salida:** exportación offline y escucha identifican el motor usado y las
+pérdidas. Conservar la CLI Python hasta tener paridad funcional comprobada.
+
+## P6
+### Restauración · depende de P3 y P4; independiente de P5 · RF‑12–15
+
+1. Implementar primero simulación local: copia previa, plan por sectores,
+   diferencias, compatibilidad y cancelación. Probar restauración de datos
+   de usuario y carga de una canción sin perder ajustes ajenos.
+2. Diseñar y demostrar recuperación persistente antes del arranque normal.
+   Verificar espacio, desgaste y transiciones ante corte en cada borrado,
+   página y cierre, incluido el marcador de recuperación. El mapa actual
+   no le asigna espacio: exigir un diseño probado antes de escribir en placa.
+   Si no es viable, detenerse en simulación.
+3. En firmware de prueba, verificar la tabla de [permisos](flash.md) incluso
+   frente a un cliente que omite validaciones. Probar cruces de región,
+   desbordamiento, mapa incompatible, cambio de dispositivo, pérdida de ACK,
+   desconexión y RAM pendiente o desconocida, incluso después de confirmar.
+   Verificar bytes antes de reiniciar y selección musical después, distinguiendo
+   limpieza prevista de pérdida de datos.
+
+**Salida:** zonas protegidas idénticas, carga correcta tras reiniciar y
+recuperación demostrada con la copia previa en placa de pruebas. No anunciar
+éxito en estados indeterminados. Activación por perfil probado.
+
+## P7
+### Interfaces y distribución · incremental desde P1 · RF‑01–21
+
+* Flutter Linux primero: conexión, copia, verificación y biblioteca. Añadir
+  escucha y restauración solo tras superar sus etapas respectivas.
+* Empaquetar Windows y macOS; después Android e iOS. Probar dispositivos
+  físicos, alimentación USB, permisos, pérdida de foco, suspensión, falta de
+  espacio, desconexión, archivos compartidos y audio fuera de la UI.
+* Publicar por plataforma una matriz de funciones verificadas. Repetir
+  aceptación de P3 antes de ofrecer capturas y de P6 antes de ofrecer
+  escritura. Verificar instalación limpia, uso sin red, apertura cruzada
+  de imágenes y avisos de licencia de las dependencias distribuidas.
+
+**Salida:** cada función habilitada pasa los mismos casos de uso de la CLI;
+las diferencias de soporte quedan explícitas.

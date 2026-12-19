@@ -31,6 +31,13 @@ el sector físico completo y su alineación antes de modificar la flash. Por
 ejemplo, escribir dos bytes desde `0xDBFFF` se rechaza sin escribir el primero.
 No existe una orden de restauración total que omita estas comprobaciones.
 
+Esta tabla expresa el límite máximo previsto, no permisos ya disponibles.
+Las API de plataforma actuales restringen el acceso a los objetos A/B.
+Antes de habilitar P6 hace falta un mapa versionado que reserve un marcador
+de recuperación de uso exclusivo del firmware, fuera de las regiones que
+el Companion puede reemplazar. Sin esa reserva y las pruebas de recuperación
+del [plan](PLAN.md#p6), el servicio se limita a lectura.
+
 ## Coherencia y restauración
 
 El firmware coordina la sesión con el autoguardado para que la imagen no mezcle

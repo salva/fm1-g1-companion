@@ -11,7 +11,9 @@ firmware H1. La prioridad es poder guardar una copia íntegra antes de modificar
 el dispositivo y aprovecharla aunque este ya no esté disponible.
 
 La primera interfaz será una CLI para Linux. El producto será local y
-multiplataforma. Toda comunicación con el FM‑1 se realizará por USB‑MIDI.
+multiplataforma. Toda comunicación directa del Companion con el FM‑1 se
+realizará por USB‑MIDI. Importar copias de otras herramientas es una
+operación local.
 
 ## 1. Inspección y conservación — prioridad inicial
 
@@ -33,6 +35,7 @@ multiplataforma. Toda comunicación con el FM‑1 se realizará por USB‑MIDI.
 | RF-09 | El usuario podrá consultar tempo, compás, duración, notas, capas, instrumentos, patrones STEP, arreglo SONG y ajustes de sonido cuando estén disponibles en la copia. |
 | RF-10 | El usuario podrá organizar y conservar varias canciones y versiones en una biblioteca local, independientemente de la capacidad del FM‑1. La extracción y la edición conservarán intacta la imagen original. |
 | RF-11 | Si el formato de H1 es desconocido, el Companion permitirá conservar la imagen sin interpretarla e indicará qué operaciones no están disponibles. |
+| RF-19 | El usuario podrá importar sin conexión imágenes de M‑Flasher, comprobarlas con el JSON asociado cuando exista y distinguir procedencia, integridad y compatibilidad musical. |
 
 ## 3. Restauración en el FM‑1
 
@@ -54,6 +57,13 @@ reescribir toda la flash.
 | RF-16 | El usuario podrá escuchar una canción localmente sin conectar el instrumento. La aplicación distinguirá una preescucha con sonidos genéricos de una reproducción con los timbres y efectos de H1. |
 | RF-17 | El usuario podrá exportar a MIDI conservando tempo, compás, tiempos, velocidades y separación por capas. Se indicarán los elementos de la canción que no puedan representarse en el archivo. |
 | RF-18 | El usuario podrá generar archivos de audio, inicialmente WAV, a partir de las canciones guardadas. El objetivo de reproducción fiel incluye el arreglo SONG, los instrumentos, la mezcla y los efectos disponibles en la copia. |
+| RF-20 | El usuario podrá regenerar el audio en el PC sin conectar el FM‑1, usando el motor original de H1. Se indicarán la versión del motor, ajustes sustituidos y diferencias conocidas de reproducción. |
+
+## 5. Interfaces
+
+| ID | Requisito |
+|---|---|
+| RF-21 | Además de la CLI habrá una GUI de escritorio y otra móvil para Android e iOS. Podrán ofrecer flujos y funciones distintos, compartiendo el núcleo y los formatos. Para las funciones comunes una misma captura dará resultados equivalentes. |
 
 ## Criterio de aceptación de la primera entrega de flash
 
@@ -61,4 +71,7 @@ Con un FM‑1 compatible y sin cambios entre lecturas, dos descargas deberán
 producir imágenes binarias idénticas. Tras desconectar el instrumento, el
 usuario deberá poder verificar la copia local. Una transferencia interrumpida
 no deberá figurar como válida ni reemplazar una copia previa. La aceptación
-de esta entrega no requiere escribir en el dispositivo.
+de esta entrega no requiere escribir en el dispositivo. Para validar cada
+perfil de lectura, comprobar además el contenido frente a una referencia
+física independiente del mismo estado: dos lecturas iguales podrían repetir
+el mismo error.

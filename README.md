@@ -4,7 +4,8 @@ CLI local para guardar el **bucle activo** de un M‑VAVE FM‑1 con firmware H1
 mediante USB‑MIDI. No requiere instalar otro firmware ni acceder al almacenamiento
 USB. Probada en Linux con un FM‑1 y con el simulador de H1.
 
-Consulta los [requisitos funcionales del proyecto](docs/SPEC.md).
+Documentación: [requisitos](docs/SPEC.md) · [arquitectura](docs/ARCHITECTURE.md) ·
+[plan de implementación](docs/PLAN.md) · [decisiones tecnológicas](docs/IMPLEMENTATION-DECISIONS.md).
 
 ## Primera copia
 
