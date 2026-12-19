@@ -70,6 +70,50 @@ class Fixture extends Session {
 
 void main() {
   testWidgets(
+    'keyboard list resolves sorted attacks to one-based event IDs at large text',
+    (tester) async {
+      final s = Fixture();
+      s.music['mode'] = 'loop';
+      s.music['events'] = [
+        {'tick': 42, 'note': 60, 'on': false, 'velocity': 0, 'layer': 1},
+        {'tick': 12, 'note': 60, 'on': true, 'velocity': 85, 'layer': 1},
+      ];
+      s.info['loop_notes'] = [
+        <String, dynamic>{
+          'event': 2,
+          'release': 1,
+          'tick': 12,
+          'note': 60,
+          'velocity': 85,
+          'layer': 1,
+          'duration': 30,
+        },
+      ];
+      await tester.binding.setSurfaceSize(const Size(840, 600));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: Scaffold(body: Editor(s, (task) => task())),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Notas · LOOP'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lista de eventos'));
+      await tester.pumpAndSettle();
+      final attack = find.textContaining('12 · ON');
+      await tester.ensureVisible(attack);
+      await tester.pumpAndSettle();
+      await tester.tap(attack);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Borrar'));
+      await tester.pumpAndSettle();
+      expect(s.last, {'op': 'delete_note', 'layer': 1, 'event': 2});
+    },
+  );
+  testWidgets(
     'wide inspector edits the selected channel, compact view retains it',
     (tester) async {
       final session = Fixture();

@@ -397,6 +397,7 @@ impl<'a> Song<'a> {
             "bpm":self.bpm(),"compas":format!("{num}/{den}"),"ticks_bucle":self.ticks(),
             "duracion_segundos":self.frames() as f64 / 44100.0,
             "pasos_activos":self.step_count(),"ticks_por_paso":self.grid_ticks(),"swing":self.state()[13],
+            "compases_efectivos": self.step_count() / (384 * usize::from(num) / usize::from(den) / self.grid_ticks()),
             "notas_bucle":self.events().filter(|e|e[3]&1!=0).count(),
             "notas_STEP":self.song()[12..12+8*self.step_count()].iter().filter(|&&v|v!=0).count(),
             "capas":self.layers().enumerate().filter(|(_,l)|l[0]>0).map(|(i,l)|json!({

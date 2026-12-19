@@ -40,6 +40,7 @@ class _EditorState extends State<Editor> {
       layers.firstOrNull;
   int? selected;
   int section = 1;
+  double zoom = 1;
   Tool tool = Tool.song;
   bool showSound = false, events = false;
   bool get solo => layers.any((l) => l['solo']);
@@ -207,6 +208,11 @@ class _EditorState extends State<Editor> {
               : 'Una vuelta · Activa SONG para editar el arreglo.',
         ),
       ),
+      if (layer != null && m['layers_enabled'] && s.info['capas'] != null)
+        Text(
+          audibility(layer!),
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
       if (layers.isNotEmpty)
         LayoutBuilder(
           builder: (context, box) {
@@ -334,6 +340,24 @@ class _EditorState extends State<Editor> {
           'Sin capa · Estas notas no se filtran por parte ni por Solo.',
         ),
     ]);
+  }
+
+  String audibility(Json channel) {
+    final id = channel['id'];
+    final row = (s.info['capas'] as List).firstWhere((c) => c['capa'] == id);
+    final parts = s.info['SONG']['capas_por_parte'] as List;
+    final pass = song ? section : 1;
+    final reasons = [
+      if (row['notas'] == 0) 'sin notas activas',
+      if (channel['attenuation'] == 100) 'volumen cero',
+      if (pass <= parts.length && !parts[pass - 1].contains(id))
+        solo
+            ? 'otra capa en Solo'
+            : song
+            ? 'excluida de la parte $pass'
+            : 'Silencio',
+    ];
+    return '${name(channel)} · ${reasons.isEmpty ? "${row["notas"]} ataques · habilitada en vuelta $pass" : reasons.join(" · ")}';
   }
 
   Widget cell(Json l, int j, bool on, bool enabled) {
@@ -562,18 +586,25 @@ class _EditorState extends State<Editor> {
         const Text('Las ediciones afectan a todas las vueltas del patrón.'),
       const SizedBox(height: 8),
       if (tool == Tool.loop) ...[
-        FilterChip(
-          label: const Text('Lista de eventos'),
-          selected: events,
-          onSelected: (v) => setState(() => events = v),
-        ),
+        strip([
+          FilterChip(
+            label: const Text('Lista de eventos'),
+            selected: events,
+            onSelected: (v) => setState(() => events = v),
+          ),
+          if (!events && owner != 0)
+            for (final z in [0.0, 1.0, 2.0, 4.0, 8.0])
+              ChoiceChip(
+                label: Text(z == 0 ? 'Ajustar' : '${z.toInt()}×'),
+                selected: zoom == z,
+                onSelected: (_) => setState(() => zoom = z),
+              ),
+        ]),
         if (events || owner == 0)
-          for (final e in m['events'] ?? [])
-            Text(
-              '${e["tick"]} · ${e["on"] ? "ON" : "OFF"} · ${pitchName(e["note"])} · Vel. ${e["velocity"]} · Capa ${e["layer"]}',
-            )
+          eventList(owner, active)
         else
           Roll(
+            zoom: zoom,
             layer: owner,
             meter: (m['meter'] as List).cast<int>(),
             ticks: m['loop_ticks'],
@@ -595,6 +626,10 @@ class _EditorState extends State<Editor> {
           ]),
         ]),
         if (m['step_grid'] == 2) const Text('A 1/32 el swing no tiene efecto.'),
+        if (s.info['compases_efectivos'] != null)
+          Text(
+            '${s.info["compases_efectivos"]} compases efectivos · máximo 64 pasos',
+          ),
         StepGrid(
           key: ObjectKey(s),
           music: m,
@@ -604,6 +639,51 @@ class _EditorState extends State<Editor> {
         ),
       ],
     ]);
+  }
+
+  Widget eventList(int owner, bool active) {
+    final roll = Roll(
+      layer: owner,
+      meter: (m['meter'] as List).cast<int>(),
+      ticks: m['loop_ticks'],
+      zoom: zoom,
+      ink: ink(owner),
+      notes: const [],
+      change: change,
+    );
+    final attacks = <int, Json>{
+      for (final n in s.info['loop_notes']) n['event'] as int: n,
+    };
+    final entries = (m['events'] as List).indexed.toList()
+      ..sort((a, b) {
+        final t = (a.$2['tick'] as int).compareTo(b.$2['tick']);
+        return t != 0 ? t : a.$1.compareTo(b.$1);
+      });
+    return SizedBox(
+      height: 320,
+      child: ListView.builder(
+        primary: false,
+        itemCount: entries.length,
+        itemBuilder: (context, i) {
+          final (index, e) = entries[i];
+          final n = attacks[index + 1];
+          final edit =
+              active &&
+              owner != 0 &&
+              e['layer'] == owner &&
+              n?['release'] != null;
+          return ListTile(
+            title: Text(
+              '${e["tick"]} · ${e["on"] ? "ON" : "OFF"} · ${pitchName(e["note"])} · Vel. ${e["velocity"]} · Capa ${e["layer"]}',
+            ),
+            trailing: edit ? const Icon(Icons.edit) : null,
+            onTap: edit
+                ? () => roll.edit(context, e['tick'], e['note'], n)
+                : null,
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -621,22 +701,28 @@ class _EditorState extends State<Editor> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  strip([
-                    for (final t in Tool.values)
-                      ChoiceChip(
-                        showCheckmark: false,
-                        label: Text(t.title),
-                        selected: tool == t,
-                        onSelected: (_) => setState(() => tool = t),
-                      ),
-                    if (sound) pickLayer(),
-                    if (sound && !wide)
-                      FilterChip(
-                        label: const Text('Sonido'),
-                        selected: showSound,
-                        onSelected: (v) => setState(() => showSound = v),
-                      ),
-                  ]),
+                  ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: box.maxHeight * .38),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      child: strip([
+                        for (final t in Tool.values)
+                          ChoiceChip(
+                            showCheckmark: false,
+                            label: Text(t.title),
+                            selected: tool == t,
+                            onSelected: (_) => setState(() => tool = t),
+                          ),
+                        if (sound) pickLayer(),
+                        if (sound && !wide)
+                          FilterChip(
+                            label: const Text('Sonido'),
+                            selected: showSound,
+                            onSelected: (v) => setState(() => showSound = v),
+                          ),
+                      ]),
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   Expanded(
                     child: SingleChildScrollView(

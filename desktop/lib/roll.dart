@@ -26,6 +26,7 @@ class Roll extends StatelessWidget {
   const Roll({
     required this.layer,
     required this.meter,
+    required this.zoom,
     required this.ticks,
     required this.notes,
     required this.ink,
@@ -35,6 +36,7 @@ class Roll extends StatelessWidget {
   });
   final int layer, ticks;
   final List<int> meter;
+  final double zoom;
   final List<Json> notes;
   final Color ink;
   final ValueChanged<Json> change;
@@ -167,7 +169,9 @@ class Roll extends StatelessWidget {
         const SizedBox(height: 8),
         LayoutBuilder(
           builder: (ctx, box) {
-            final width = math.max(box.maxWidth - 64, ticks * 0.9);
+            final width = zoom == 0
+                ? math.max(1.0, box.maxWidth - 64)
+                : math.max(box.maxWidth - 64, ticks * 0.9) * zoom;
             final unit = width / ticks;
             return SingleChildScrollView(
               scrollDirection: Axis.horizontal,
