@@ -10,7 +10,7 @@ registrar aquí la evidencia, la alternativa y el coste de migración.
 |---|---|---|
 | CLI | Linux primero; reutilizable en otros escritorios | Automatización, verificación sin dispositivo y diagnósticos. |
 | Escritorio | Linux, después Windows y macOS | Biblioteca, selección múltiple, comparación de versiones, escucha, exportación y restauración. |
-| Móvil | Android e iOS | Copia guiada, consulta, escucha y compartir archivos. Escritura desactivada hasta demostrar recuperación en esa plataforma. |
+| Móvil | Android e iOS | Copia guiada, consulta, escucha y compartir archivos. Sin restauración ni escritura. UC44–45 se investigan sólo en escritorio de prueba. |
 
 Son **tres interfaces, dos familias de GUI y un núcleo**. No son cinco
 implementaciones del protocolo. Las GUI tendrán puntos de entrada, navegación

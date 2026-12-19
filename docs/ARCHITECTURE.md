@@ -112,7 +112,21 @@ no confirma recepción del FM‑1. Descartar callbacks de aperturas anteriores.
   no comprometidas. Una publicación fallida tras renombrar puede haber dejado
   archivo: releer y señalar durabilidad pendiente si falló la sincronización.
   Cerrar espera liberación o informa caducidad; no conectar por nombre tras
-  suspensión. Un segundo proceso debe respetar exclusión del firmware.
+  suspensión. En Linux todos los clientes compatibles (GUI vía CLI, CLI
+  directa y Python heredado) deben tomar el mismo bloqueo de sistema por
+  par físico normalizado antes de consultar, hasta liberar y cerrar. Ante
+  alias sin resolución, bloquear conservadoramente todo el backend. Usar
+  bloqueo global compartido para pares resueltos, exclusivo para desconocidos,
+  y después el del par. La reserva G1 sigue siendo necesaria: otros clientes
+  no cooperan y SysEx heredado carece de reserva.
+* **Caída del padre**: antes de ejecutar el hijo, persistir en privado la
+  intención con ID, propietario, entradas, rutas previstas y etapa. El hijo
+  adquiere bloqueo de trabajo y verifica la intención antes de operar, registra
+  temporales y fases de publicación con huellas previstas y confirmadas.
+  Al reiniciar, si el hijo mantiene el bloqueo mostrar «En curso» y no tocar
+  archivos. En otro caso adquirirlo e invalidar arranques tardíos antes de
+  reconciliar por huella y evidencia de publicación. Ante destino ajeno o
+  atribución incierta no borrar, no declarar éxito ni reintentar solo.
 * **Audio**: hoy una exportación WAV en proceso limpio y `aplay`. El nuevo
   transporte separará render y salida con reloj en cuadros realmente
   reproducidos. Buscar en PCM completo conserva las colas anteriores al
@@ -140,7 +154,12 @@ ofrecer candidatos íntegros huérfanos sin inventar parentesco; aislar lo
 dañado. No limpiar archivos de otra ventana. Reindexar no modifica originales.
 Migración aditiva: aceptar `colección/<hash>.zip` y `session-*/NNNNN.json`
 existentes; registrar sólo evidencia presente, nunca deducir tomas idénticas
-perdidas, orden de ramas ni fecha de captura por mtime. Mantener lectura
+perdidas, orden de ramas ni fecha de captura por mtime. Antes de importar,
+persistir bajo bloqueo la correspondencia `(id de raíz, ruta relativa
+legada, huella de archivo) → ID reservado`, fuera del índice reconstruible.
+Al repetir completar el mismo registro o confirmar el existente; no unir
+dos rutas por contenido ni reasignar una raíz trasladada sin confirmación.
+Mantener lectura
 anterior hasta demostrar recuperación en copia de prueba.
 
 ### Integración por plataforma
