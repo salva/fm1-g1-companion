@@ -62,10 +62,11 @@ de pruebas. Las funciones existentes se consultan en el [README](../README.md).
 | UC02 · DMC · P0 · Base | Elegir el aparato correcto entre varios | Enumerar pares sin transmitir; elegir puerto; consultar identidad, versión, perfil, mapa y capacidades sólo allí. Mostrar qué se puede hacer. | Puertos iguales, entrada sin salida, permiso denegado o sin respuesta: no adivinar; reconectar, conceder permiso o aislar una unidad y repetir. Una identificación corta no acredita versión. |
 | UC03 · DMC · P0 · Base | Decidir si se puede guardar lo que acaba de tocar | Distinguir flash persistida de RAM. Con G1 en reposo, solicitar sesión; sólo continuar si se concede. | Ocupado: detener interpretación y esperar autoguardado; no forzar cierre de toma. Si no se conoce el estado de RAM, decirlo y no asegurar que se guardó lo último. Sin capacidad de lectura, UC08 o UC09. |
 | UC04 · DMC · P0 · Base | Preservar y extraer en una operación | Elegir ubicación privada y nombres disponibles; descargar 1 MiB, verificar sesión, páginas, longitud y CRC; publicar ZIP, reabrir, comprobar huellas y convertir. Ver rutas y abrir proyecto desconectado. | Sin espacio, destino ocupado o permisos: elegir otro. Si sólo falla conversión o publicación del JSON, conservar ZIP y ofrecer UC12 desde él, sin nueva lectura. |
-| UC05 · DMC · P0 · Base | Hacer sólo una copia o repetir en otra fecha | Elegir sólo copia; registrar instante, identidad declarada, perfil, mapa, tamaño y huella. Repetir dos veces en reposo y cotejar imágenes, no contenedores. | Imagen idéntica: conservar ambas ocasiones aunque compartan bytes. Diferencias: no deducir avería ni estabilidad; preservar ambas y permitir comparar. |
+| UC05 · DMC · P0 · Base | Hacer sólo una copia o repetir en otra fecha | Elegir sólo copia; registrar instante, identidad declarada, perfil, mapa, tamaño y huella. Exigir igualdad binaria de dos lecturas independientes en reposo sin cambios, no de sus contenedores. | Imagen idéntica: conservar ambas ocasiones aunque compartan bytes. Diferencias: validación de estabilidad pendiente; preservar ambas y permitir comparar. |
 | UC06 · DMC · P0 · Base | Interrumpir una descarga o perder el cable | Cancelar durante lectura; esperar fin o liberación por caducidad; comprobar que no queda copia válida parcial. Reintentar desde cero en sesión nueva. | Página incorrecta, CRC, tiempo agotado o desconexión: descartar parcial, explicar etapa; no continuar sobre otra unidad. Tras publicar ZIP, cancelar sólo conversión, conservar ZIP. |
 | UC07 · DMC · P0 · Diseño | Cerrar o lanzar otra operación durante captura | Consultar progreso por etapa y bytes. Impedir segunda sesión sobre el puerto; al cerrar elegir esperar o cancelar con UC06. | Caída o suspensión: al volver reconciliar archivos ya publicados, revalidar, limpiar temporales propios huérfanos y no reanudar automáticamente. Otro proceso activo conserva sus temporales. |
 | UC08 · DC · P0 · Base | Sólo H1 con exportación de bucle | Conservar `.syx` íntegro y verificar su trama; reconocerlo como **bucle parcial**. Consultar notas y, si se admite, oír preescucha genérica o exportar sólo ese bucle. | No atribuir STEP, arreglo, mezcla completa ni capacidad de restauración. Si falla CRC conservar como material no validado separado, no como copia usable. |
+| UC46 · D · P0 · Diseño | Primera preservación con H1 sin G1 | Antes de modificar el único aparato, decidir qué toma persistida conservar. Si el acceso externo ya se validó en equipo de prueba, hacer fuera del Companion dos lecturas físicas independientes sin arranque intermedio, importar por UC09, cotejar bytes, verificar también en otro soporte. | RAM pendiente, acceso incierto, discrepancia o segundo soporte no verificado: detenerse; no forzar guardado, reinicio ni instalación. Explicar que UC08 no sustituye este procedimiento. |
 
 ## B · Entender, ordenar y recuperar sin instrumento
 
@@ -138,7 +139,7 @@ del patrón. Validar de nuevo contra la revisión de origen al confirmar.
 | RF de SPEC | Casos que lo hacen observable |
 |---|---|
 | 01 / 02 / 03 / 04 | 02 / 04–05 / 03,07 / 04,06–07,10 |
-| 05 / 06 / 07 / 08 | 05,14 / 08 / 11,18 / 11–12 |
+| 05 / 06 / 07 / 08 | 05,14,46 / 08,46 / 11,18 / 11–12 |
 | 09 / 10 / 11 | 18,21–33 / 14–17,34–35 / 11,13 |
 | 12 / 13 / 14 / 15 | 42–44 / 42,44 / 04,42–44 / 45 |
 | 16 / 17 / 18 / 19 | 08,19–20 / 36 / 37 / 09–10 |
@@ -163,3 +164,27 @@ Pruebas transversales, además de los desvíos de cada fila:
 5. **Cambio de contexto**: UC34→35→40→38. Abrir la misma revisión en D y M,
    comparar modelo, duración y eventos; exigir equivalencia de audio según
    tolerancias de P5 antes de certificar plataforma. Interrumpir y reanudar.
+6. **Fin incierto** (UC06–07): perder el acuse final incluso con el 100 %
+   recibido invalida la transferencia. En unidad de prueba, tras cancelar,
+   desconectar y dejar caducar por separado, comprobar nueva lectura y que
+   un cambio posterior se autoguarda y sobrevive al reinicio.
+7. **Privacidad** (UC04,12,38): con marcadores sintéticos distintos por
+   región, inspeccionar JSON y adjuntos. Sólo modelo, procedencia y componentes
+   musicales permitidos; ningún bloque de firmware, calibración, fábrica
+   ni imagen. Revisar también el destino compartido, si es legible.
+8. **Sonido** (UC19,37): comparar PCM posganancia con banco C independiente
+   en A→B→A, incluyendo B fallida y cancelada. Ambas A idénticas en la misma
+   plataforma. Avisar MASTER al máximo sujeto al límite H1, sin emular altavoz
+   ni añadir cola tras la última vuelta.
+9. **Ritmo y máscaras** (UC21,26–30,36): 7/8, un compás, 1/8, swing 100:
+   siete pasos, 64,32 y 31,68 ticks alternos, cada vuelta empieza larga;
+   dos vueltas = 704,64 ticks → 705 en MIDI. En LOOP y STEP añadir una nota
+   sin capa de altura distinta: sigue disparándose en audio y MIDI con Solo
+   ajeno, SONG vacío de capas en esa parte y silencio de pistas. Sin capas
+   habilitadas no se filtran ataques por máscara y el motor usa el instrumento
+   actual; no atribuir timbre H1 al MIDI. Probar sin arpegiador ni FX.
+10. **Índice perdido** (UC14–15,34–35): eliminar o corromper sólo el índice
+    en una copia de ensayo. Reconstruir desde archivos y registros persistentes
+    de tomas y ramas, recuperar dos ocasiones con la misma huella, sus fechas,
+    procedencia y ediciones. Si faltan registros antiguos, señalar desconocidos;
+    no inventar tomas a partir del ZIP deduplicado.
