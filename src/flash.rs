@@ -35,36 +35,154 @@ fn state_at(b: &[u8], offset: usize) -> Option<Record<'_>> {
     })
 }
 
-fn latest_loop(b: &[u8]) -> Option<Record<'_>> {
-    let mut latest: Option<Record> = None;
-    for base in (0xc8000..0xdc000).step_by(SLOT) {
-        let mut offset = base;
-        while offset < base + SLOT {
-            let h = &b[offset..base + SLOT];
-            if &h[..4] != b"H1LR" && &h[..4] != b"H1LX" {
-                break;
+fn newer(candidate: Record, old: Option<Record>) -> bool {
+    old.is_none_or(|r| candidate.sequence.wrapping_sub(r.sequence) as i32 > 0)
+}
+
+pub struct Inventory<'a> {
+    state: Option<Record<'a>>,
+    latest: Option<Record<'a>>,
+    valid: Vec<Record<'a>>,
+    issues: Vec<Value>,
+    states: Vec<Value>,
+}
+
+impl<'a> Inventory<'a> {
+    pub fn scan(b: &'a [u8]) -> Result<Self> {
+        ensure!(b.len() == SIZE, "Se esperaba una flash FM-1 de 1 MiB");
+        let mut states = Vec::new();
+        let mut state: Option<Record> = None;
+        for offset in [0xfc000, 0xfd000] {
+            if let Some(r) = state_at(b, offset) {
+                if state.is_none_or(|s| r.sequence > s.sequence) {
+                    state = Some(r);
+                }
+                states.push(json!({"offset":offset,"secuencia":r.sequence,"formato":if r.data.starts_with(b"H1H1"){r.data.get(4)}else{None}}));
+            } else {
+                states.push(json!({"offset":offset,"estado":if b[offset..offset+4096].iter().all(|&v|v==255){"vacío"}else{"inválido"}}));
             }
-            let n = u32_at(h, 8) as usize;
-            let Some(data) = h[PAGE..].get(..n) else {
-                break;
-            };
-            let sequence = u32_at(h, 4);
-            // Sequence wraps at 32 bits. H1LX only reserves space.
-            if &h[..4] == b"H1LR"
-                && n >= 12
-                && hash(data) == u32_at(h, 12)
-                && latest.is_none_or(|old| sequence.wrapping_sub(old.sequence) as i32 > 0)
-            {
-                latest = Some(Record {
-                    offset,
-                    sequence,
-                    data,
-                });
-            }
-            offset += PAGE + n.next_multiple_of(PAGE);
         }
+        let mut valid = Vec::new();
+        let mut issues = Vec::new();
+        let mut latest: Option<Record> = None;
+        for base in (0xc8000..0xdc000).step_by(SLOT) {
+            // H1 selects a winner per slot before comparing the four winners.
+            let mut winner = None;
+            let mut offset = base;
+            while offset < base + SLOT {
+                let h = &b[offset..base + SLOT];
+                if &h[..4] != b"H1LR" && &h[..4] != b"H1LX" {
+                    if h.iter().any(|&v| v != 255) {
+                        issues.push(json!({"offset":offset,"estado":if h[..4]==[255;4]{"incompleto"}else{"desconocido"}}));
+                    }
+                    break;
+                }
+                let n = u32_at(h, 8) as usize;
+                let Some(data) = h[PAGE..].get(..n) else {
+                    issues.push(json!({"offset":offset,"estado":"longitud inválida"}));
+                    break;
+                };
+                let sequence = u32_at(h, 4);
+                if &h[..4] == b"H1LX" || n < 12 || hash(data) != u32_at(h, 12) {
+                    issues.push(json!({"offset":offset,"estado":if &h[..4]==b"H1LX"{"abandonado"}else{"dañado"}}));
+                } else {
+                    let r = Record {
+                        offset,
+                        sequence,
+                        data,
+                    };
+                    valid.push(r);
+                    if newer(r, winner) {
+                        winner = Some(r);
+                    }
+                }
+                offset += PAGE + n.next_multiple_of(PAGE);
+            }
+            if let Some(r) = winner.filter(|&r| newer(r, latest)) {
+                latest = Some(r);
+            }
+        }
+        Ok(Self {
+            state,
+            latest,
+            valid,
+            issues,
+            states,
+        })
     }
-    latest
+
+    fn describe_record(&self, r: Record) -> Value {
+        let current = self.latest.is_some_and(|s| s.offset == r.offset);
+        let mut info = json!({"id":format!("{:05x}",r.offset),"offset":r.offset,"secuencia":r.sequence,
+        "vigente":current,"bytes":r.data.len(),"crc32":hash(r.data),"completa":false});
+        match components(r.data) {
+            Ok(split) => {
+                info["eventos"] = json!((split - 12) / 8);
+                info["ticks"] = json!(u16_at(r.data, 8));
+                info["modo"] = json!(if r.data[split + 4] == 0 {
+                    "LOOP"
+                } else {
+                    "STEP"
+                });
+                info["partes_song"] = json!(r.data[split + 2317]);
+                if current {
+                    match self.song() {
+                        Ok(song) => {
+                            info["completa"] = json!(true);
+                            info["estado"] = song.describe()["estado"].clone();
+                            if song.song()[4] == 1 {
+                                info["limitacion"] =
+                                    json!("STEP: componentes originales sin MIDI ni WAV");
+                            }
+                        }
+                        Err(e) => info["limitacion"] = json!(e.to_string()),
+                    }
+                } else {
+                    info["limitacion"] = json!(
+                        "Sin estado A/B contemporáneo confirmado: tempo y sonido desconocidos"
+                    );
+                }
+            }
+            Err(e) => info["limitacion"] = json!(e.to_string()),
+        }
+        info
+    }
+
+    pub fn describe(&self) -> Value {
+        json!({"perfil":"H1@144e131","estados":self.states,"estado_elegido":self.state.map(|s|s.offset),
+        "registros":self.valid.iter().map(|&r|self.describe_record(r)).collect::<Vec<_>>(),
+        "incidencias":self.issues})
+    }
+
+    pub(crate) fn select(&self, id: &str) -> Result<(Value, &'a [u8], Option<usize>)> {
+        let r = if id == "actual" {
+            self.latest
+        } else {
+            self.valid
+                .iter()
+                .copied()
+                .find(|r| format!("{:05x}", r.offset) == id)
+        }
+        .context("Registro no encontrado o no íntegro; consulta songs list")?;
+        Ok((self.describe_record(r), r.data, components(r.data).ok()))
+    }
+
+    fn song(&self) -> Result<Song<'a>> {
+        let state = self.state.context("No hay estado A/B de H1 válido")?;
+        ensure!(
+            state.data.len() == 3344 && state.data.starts_with(b"H1H1\x09"),
+            "Estado no compatible: se requiere H1 v9"
+        );
+        ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
+        let record = self
+            .latest
+            .context("No hay un registro H1LR válido en la flash")?;
+        Ok(Song {
+            state,
+            record,
+            split: components(record.data)?,
+        })
+    }
 }
 
 pub struct Song<'a> {
@@ -73,58 +191,43 @@ pub struct Song<'a> {
     split: usize,
 }
 
+fn components(d: &[u8]) -> Result<usize> {
+    ensure!(d.starts_with(b"H1LP\x02"), "Versión H1LP no compatible");
+    let count = u16_at(d, 6) as usize;
+    let split = 12 + 8 * count;
+    ensure!(
+        count <= 2048 && (24..=61440).contains(&u16_at(d, 8)),
+        "Cabecera H1LP incorrecta"
+    );
+    ensure!(
+        d.len() == split + SONG_SIZE && d[split..].starts_with(b"H1SG"),
+        "Registro sin H1SG completo de 2352 bytes"
+    );
+    let sg = &d[split..];
+    let parts = &sg[SONG_SIZE - 36..];
+    ensure!(
+        parts[0] <= 1 && parts[1] <= 16 && (parts[0] == 0 || parts[1] > 0),
+        "Arreglo SONG incorrecto"
+    );
+    ensure!(
+        sg[4] <= 1 && sg[6] < 5 && sg[10] <= 1,
+        "Ajustes de secuenciador no válidos"
+    );
+    for e in d[12..split].chunks_exact(8) {
+        ensure!(
+            u16_at(e, 0) < u16_at(d, 8) && e[2] < 128 && e[5] <= 16 && e[6] < 128,
+            "Evento H1LP fuera de rango"
+        );
+    }
+    Ok(split)
+}
+
 impl<'a> Song<'a> {
     pub fn parse(b: &'a [u8]) -> Result<Self> {
-        ensure!(b.len() == SIZE, "Se esperaba una flash FM-1 de 1 MiB");
-        // A wins ties. A valid but unsupported winner must not be silently replaced.
-        let state = [0xfd000, 0xfc000]
-            .into_iter()
-            .filter_map(|p| state_at(b, p))
-            .max_by_key(|r| r.sequence)
-            .context("No hay estado A/B de H1 válido")?;
-        ensure!(
-            state.data.len() == 3344 && state.data.starts_with(b"H1H1\x09"),
-            "Estado no compatible: se requiere H1 v9"
-        );
-        ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
-        let record = latest_loop(b).context("No hay un registro H1LR válido en la flash")?;
-        let d = record.data;
-        ensure!(d.starts_with(b"H1LP\x02"), "Versión H1LP no compatible");
-        let count = u16_at(d, 6) as usize;
-        let split = 12 + 8 * count;
-        ensure!(
-            count <= 2048 && (24..=61440).contains(&u16_at(d, 8)),
-            "Cabecera H1LP incorrecta"
-        );
-        ensure!(
-            d.len() == split + SONG_SIZE && d[split..].starts_with(b"H1SG"),
-            "Registro sin H1SG completo de 2352 bytes"
-        );
-        let s = Self {
-            state,
-            record,
-            split,
-        };
-        let sg = s.song();
-        let parts = &sg[SONG_SIZE - 36..];
-        ensure!(
-            parts[0] <= 1 && parts[1] <= 16 && (parts[0] == 0 || parts[1] > 0),
-            "Arreglo SONG incorrecto"
-        );
-        ensure!(
-            sg[4] <= 1 && sg[6] < 5 && sg[10] <= 1,
-            "Ajustes de secuenciador no válidos"
-        );
-        for e in s.events() {
-            ensure!(
-                u16_at(e, 0) < s.ticks() && e[2] < 128 && e[5] <= 16 && e[6] < 128,
-                "Evento H1LP fuera de rango"
-            );
-        }
-        Ok(s)
+        Inventory::scan(b)?.song()
     }
 
-    pub fn state(&self) -> &[u8] {
+    pub fn state(&self) -> &'a [u8] {
         self.state.data
     }
     pub fn combined(&self) -> &[u8] {

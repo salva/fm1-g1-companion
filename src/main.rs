@@ -1,8 +1,8 @@
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use fm1_h1::{
-    archive::{extract, Image},
-    flash::Song,
+    archive::{extract, recover, Image},
+    flash::{Inventory, Song},
     music,
 };
 use std::{
@@ -40,6 +40,16 @@ enum Command {
     Verify { source: PathBuf },
     /// Consultar el estado y las partes de la canción vigente.
     Inspect { source: PathBuf },
+    /// Explorar los registros de una captura sin conectar el instrumento.
+    Songs {
+        #[command(subcommand)]
+        action: Songs,
+    },
+    /// Conservar versiones por colección o reconstruir el catálogo desde los ZIP.
+    Library {
+        #[command(subcommand)]
+        action: Library,
+    },
     /// Generar un ZIP con registros originales, metadatos, MIDI y WAV.
     Extract { source: PathBuf, output: PathBuf },
     /// Exportar una vuelta del arreglo a .mid o .wav (motor H1).
@@ -48,6 +58,107 @@ enum Command {
     Play { source: PathBuf },
     /// Mostrar la licencia del motor H1 y los créditos de las muestras.
     Credits,
+}
+
+#[derive(Subcommand)]
+enum Songs {
+    /// Mostrar el registro vigente, los históricos y los daños detectados.
+    List { source: PathBuf },
+    /// Guardar un registro por su id hexadecimal o «actual».
+    Extract {
+        source: PathBuf,
+        id: String,
+        output: PathBuf,
+    },
+}
+
+#[derive(Subcommand)]
+enum Library {
+    /// Incorporar una imagen a una colección sin sobrescribir las anteriores.
+    Add {
+        root: PathBuf,
+        collection: String,
+        source: PathBuf,
+    },
+    /// Verificar y enumerar todas las capturas guardadas.
+    List { root: PathBuf },
+}
+
+fn library(action: Library) -> Result<()> {
+    match action {
+        Library::Add {
+            root,
+            collection,
+            source,
+        } => {
+            ensure!(
+                !collection.is_empty()
+                    && collection
+                        .chars()
+                        .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_')),
+                "Usa letras, números, guion o guion bajo para la colección"
+            );
+            let image = Image::open(&source)?;
+            let path = root.join(collection).join(format!(
+                "{}.zip",
+                image.manifest["sha256"].as_str().context("Falta SHA-256")?
+            ));
+            if path.try_exists()? {
+                let saved = Image::open(&path)?;
+                ensure!(
+                    saved.checked && saved.bytes == image.bytes,
+                    "La entrada existente no coincide"
+                );
+                println!("Ya guardada: {}", path.display());
+            } else {
+                publish(&path, |file| image.import(file))?;
+            }
+        }
+        Library::List { root } => {
+            let mut paths = Vec::new();
+            for dir in fs::read_dir(root)? {
+                let dir = dir?;
+                if !dir.file_type()?.is_dir() {
+                    continue;
+                }
+                for entry in fs::read_dir(dir.path())? {
+                    let entry = entry?;
+                    if entry.file_type()?.is_file()
+                        && entry.path().extension().is_some_and(|e| e == "zip")
+                    {
+                        paths.push(entry.path());
+                    }
+                }
+            }
+            paths.sort();
+            let mut catalog = Vec::new();
+            let mut errors = 0;
+            for path in paths {
+                let mut row = serde_json::json!({"archivo":path});
+                match Image::open(&path) {
+                    Ok(image)
+                        if image.checked
+                            && path.file_stem().and_then(|n| n.to_str())
+                                == image.manifest["sha256"].as_str() =>
+                    {
+                        row["origen"] = image.manifest;
+                        row["contenido"] = Inventory::scan(&image.bytes)?.describe();
+                    }
+                    result => {
+                        errors += 1;
+                        row["error"] = serde_json::json!(result
+                            .err()
+                            .map(|e| e.to_string())
+                            .unwrap_or_else(|| "Nombre o integridad incorrectos".into()));
+                    }
+                }
+                catalog.push(row);
+            }
+            println!("{}", serde_json::to_string_pretty(&catalog)?);
+            ensure!(errors == 0, "{errors} entradas de biblioteca no válidas");
+        }
+    }
+    Ok(())
 }
 
 fn publish(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<()> {
@@ -70,7 +181,11 @@ fn publish(path: &Path, write: impl FnOnce(&mut File) -> Result<()>) -> Result<(
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Library { action } = cli.command {
+        return library(action);
+    }
     let source = match &cli.command {
+        Command::Library { .. } => unreachable!(),
         #[cfg(feature = "midir")]
         Command::Info { port } | Command::Dump { port, .. } => {
             let mut device = fm1_h1::g1::Device::open(port)?;
@@ -101,7 +216,10 @@ fn main() -> Result<()> {
             );
             return Ok(());
         }
-        Command::Import { source, .. }
+        Command::Songs {
+            action: Songs::List { source } | Songs::Extract { source, .. },
+        }
+        | Command::Import { source, .. }
         | Command::Verify { source }
         | Command::Inspect { source }
         | Command::Extract { source, .. }
@@ -114,6 +232,28 @@ fn main() -> Result<()> {
         eprintln!("Sin SHA-256 de origen: la integridad previa a la importación es desconocida.");
     }
     match cli.command {
+        Command::Songs {
+            action: Songs::List { .. },
+        } => {
+            let mut list = Inventory::scan(&image.bytes)?.describe();
+            list["flash_sha256"] = image.manifest["sha256"].clone();
+            println!("{}", serde_json::to_string_pretty(&list)?);
+        }
+        Command::Songs {
+            action: Songs::Extract { id, output, .. },
+        } => {
+            ensure!(
+                output.extension().is_some_and(|e| e == "zip"),
+                "Destino esperado: .zip"
+            );
+            publish(&output, |file| {
+                let info = recover(&image, &id, file)?;
+                if let Some(reason) = info["limitacion"].as_str() {
+                    eprintln!("Recuperación: {reason}");
+                }
+                Ok(())
+            })?;
+        }
         Command::Import { output, .. } => {
             ensure!(
                 output.extension().is_some_and(|e| e == "zip"),
@@ -121,7 +261,7 @@ fn main() -> Result<()> {
             );
             publish(&output, |file| image.import(file))?;
         }
-        Command::Credits => unreachable!(),
+        Command::Credits | Command::Library { .. } => unreachable!(),
         #[cfg(feature = "midir")]
         Command::Info { .. } | Command::Dump { .. } => unreachable!(),
         Command::Verify { .. } => {

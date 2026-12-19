@@ -1,7 +1,7 @@
 use crc32fast::hash;
 use fm1_h1::{
     archive::Image,
-    flash::{Song, SIZE},
+    flash::{Inventory, Song, SIZE},
     music,
 };
 use midly::{MidiMessage, Smf, TrackEventKind};
@@ -50,6 +50,94 @@ fn fixture() -> Vec<u8> {
     state(&mut b, 0xfd000, 41, 90);
     record(&mut b, 0xc8000, 1);
     b
+}
+
+#[test]
+fn history_never_borrows_current_sound_or_skips_unknown_winner() {
+    let mut b = fixture();
+    record(&mut b, 0xc8b00, 2);
+    record(&mut b, 0xcd000, 3);
+    b[0xcd100] ^= 1;
+    b[0xd2100] = 0;
+    b[0xd7000..0xd7004].copy_from_slice(b"H1LX");
+    b[0xd7008..0xd700c].fill(0);
+    let inventory = Inventory::scan(&b).unwrap().describe();
+    assert_eq!(inventory["registros"][0]["completa"], false);
+    assert_eq!(inventory["registros"][1]["completa"], true);
+    assert_eq!(inventory["incidencias"][0]["estado"], "dañado");
+    assert_eq!(inventory["incidencias"][1]["estado"], "incompleto");
+    assert_eq!(inventory["incidencias"][2]["estado"], "abandonado");
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("flash.bin");
+    fs::write(&source, &b).unwrap();
+    let output = dir.path().join("old.zip");
+    let result = Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        .arg("songs")
+        .arg("extract")
+        .arg(&source)
+        .arg("c8000")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let mut zip = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
+    assert!(zip.by_name("state.h1h1").is_err());
+    assert!(zip.by_name("cancion.wav").is_err());
+    let mut body = Vec::new();
+    zip.by_name("registro.bin")
+        .unwrap()
+        .read_to_end(&mut body)
+        .unwrap();
+    assert_eq!(body, &b[0xc8100..0xc8100 + 2396]);
+    assert_eq!(fs::read(source).unwrap(), b);
+    b[0xc8c04] = 42;
+    let crc = hash(&b[0xc8c00..0xc8c00 + 2396]);
+    b[0xc8b0c..0xc8b10].copy_from_slice(&crc.to_le_bytes());
+    assert!(Song::parse(&b).is_err());
+    let inventory = Inventory::scan(&b).unwrap().describe();
+    assert_eq!(inventory["registros"][1]["vigente"], true);
+    assert_eq!(inventory["registros"][1]["completa"], false);
+}
+
+#[test]
+fn library_rebuilds_and_keeps_multiple_versions() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+            .arg("library")
+            .args(args)
+            .current_dir(dir.path())
+            .output()
+            .unwrap()
+    };
+    let source = dir.path().join("a.bin");
+    fs::write(&source, fixture()).unwrap();
+    assert!(!run(&["add", "lib", "..", "a.bin"]).status.success());
+    for _ in 0..2 {
+        assert!(run(&["add", "lib", "Tema", "a.bin"]).status.success());
+    }
+    fs::write(&source, vec![255u8; SIZE]).unwrap();
+    assert!(run(&["add", "lib", "Tema", "a.bin"]).status.success());
+    fs::remove_file(source).unwrap();
+    let result = run(&["list", "lib"]);
+    assert!(result.status.success());
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(
+        list.iter()
+            .filter(|v| v["contenido"]["registros"][0]["completa"] == true)
+            .count(),
+        1
+    );
+    fs::write(
+        dir.path().join(list[0]["archivo"].as_str().unwrap()),
+        b"broken",
+    )
+    .unwrap();
+    let result = run(&["list", "lib"]);
+    assert!(!result.status.success());
+    let list: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(list[0]["error"].is_string() && list[1]["contenido"].is_object());
 }
 
 #[test]

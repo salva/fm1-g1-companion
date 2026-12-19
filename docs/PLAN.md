@@ -3,7 +3,8 @@
 Objetivo inicial: **preservar la música antes de modificar el dispositivo**.
 La CLI Python conserva el bucle `.syx`. La CLI Rust ya permite importar
 imágenes externas, extraer la canción vigente y escuchar o exportar el
-arreglo LOOP/SONG. El volcado completo directo por USB‑MIDI sigue pendiente.
+arreglo LOOP/SONG. Con [G1 0.1.0](../firmware/g1/README.md) permite identificar
+el firmware y descargar la flash completa por USB‑MIDI.
 Este plan desarrolla la [especificación](SPEC.md)
 y aplica la [arquitectura](ARCHITECTURE.md) y las [decisiones de implementación](IMPLEMENTATION-DECISIONS.md).
 
@@ -14,6 +15,19 @@ esperar a la escritura (P6) o al despliegue móvil (P7).
 Cada etapa termina con evidencia reproducible (revisiones, comandos, resultados
 y limitaciones). Usar datos sintéticos o del simulador en Git. Las capturas
 del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
+
+### Evidencia local · 2026-12-19
+
+* P0–P3: H1 0.4.0 identificado y preservado antes de instalar G1
+  (`2218b7c30a84c19b36029a4666a9285fcbe60cf6`). En un FM‑1, dos `dump`
+  de G1 (19,1 y 18,9 s) verificados offline coinciden byte a byte con una
+  lectura física de M‑Flasher. Arranque y datos fuera de la aplicación
+  idénticos a H1. Quedan pruebas de interrupción y autoguardado en placa.
+* P4 en curso: `songs list`, `songs extract` y biblioteca de capturas por
+  colección. Ambas imágenes H1 y G1 muestran el mismo registro vigente
+  y ningún histórico adicional. MIDI, WAV y componentes extraídos coinciden.
+  Los casos de historial, corrupción y reconstrucción del catálogo se prueban
+  con `cargo test --locked --test flash`. Pendientes las revisiones editables.
 
 ## P0
 ### Preservar el punto de partida y medir los límites · RF‑01, 03, 06, 19

@@ -1,5 +1,5 @@
 use crate::{
-    flash::{Song, SIZE},
+    flash::{Inventory, Song, SIZE},
     music,
 };
 use anyhow::{bail, ensure, Context, Result};
@@ -174,11 +174,39 @@ fn entry(zip: &mut ZipWriter<&mut File>, name: &str, data: &[u8]) -> Result<()> 
     Ok(())
 }
 
+pub fn recover(image: &Image, id: &str, file: &mut File) -> Result<Value> {
+    let (mut info, data, split) = Inventory::scan(&image.bytes)?.select(id)?;
+    if info["completa"] == true && info["modo"] == "LOOP" {
+        return extract(image, file);
+    }
+    info["flash_sha256"] = image.manifest["sha256"].clone();
+    info["perfil"] = json!("H1@144e131");
+    let mut zip = ZipWriter::new(file);
+    let mut sums = String::new();
+    let meta = serde_json::to_vec_pretty(&info)?;
+    let mut files = vec![("registro.bin", data), ("registro.json", meta.as_slice())];
+    if info["completa"] == true {
+        files.push(("state.h1h1", Song::parse(&image.bytes)?.state()));
+    }
+    if let Some(at) = split {
+        files.extend([("loop.h1lp", &data[..at]), ("song.h1sg", &data[at..])]);
+    }
+    for (name, bytes) in files {
+        entry(&mut zip, name, bytes)?;
+        sums.push_str(&format!("{}  {name}\n", digest(bytes)));
+    }
+    entry(&mut zip, "SHA256SUMS", sums.as_bytes())?;
+    zip.finish()?;
+    Ok(info)
+}
+
 pub fn extract(image: &Image, file: &mut File) -> Result<Value> {
     let song = Song::parse(&image.bytes)?;
     let (arranged, notes) = music::midi(&song, true)?;
     let (raw, _) = music::midi(&song, false)?;
     let mut info = song.describe();
+    info["completa"] = json!(true);
+    info["perfil"] = json!("H1@144e131");
     info["flash_sha256"] = image.manifest["sha256"].clone();
     info["notas_midi"] = json!(notes);
     info["loop.syx"] = json!("Reconstruido a partir del bucle y los metadatos de la flash");
