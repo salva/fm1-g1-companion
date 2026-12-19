@@ -14,6 +14,9 @@ protegido rechaza toda la operación. Imágenes iguales dan cero cambios.
 
 ## UC43 · Una revisión sobre su copia previa
 
+`fm1-h1 simulate-song actual.zip revision.json` o Biblioteca → Simular
+sólo canción con el proyecto abierto. Elige el ZIP de origen.
+
 En Rust, abrir el ZIP G1 con `Image::open`, leer el [proyecto](PROJECT.md)
 con `RenderInput::read` y pasar ambas referencias a `archive::simulate_song`.
 El adaptador admite un subconjunto deliberado:
@@ -56,7 +59,9 @@ Prueba asimismo revisión idéntica, reducción, falta de espacio, datos
 posteriores, limpieza potencial, FX globales, base ajena y corrupción.
 
 La relectura comprueba la selección del lector Rust, no ejecuta el firmware
-ni comprueba sonido, RAM pendiente o autoguardado. Falta contraste con una
-captura física para UC43. **UC44–45 siguen reservados**: no hay identificación
+ni comprueba sonido, RAM pendiente o autoguardado. Con la captura real G1
+de referencia la revisión original dio 0 cambios; al pasar de 120 a 125 BPM
+se identificaron 9 bytes diferentes en el sector de estado 0xFC000 (tempo
+y CRC). **UC44–45 siguen reservados**: no hay identificación
 inequívoca de unidad, permisos de escritura ni recuperación persistente
 demostrada ante cortes. El informe no concede autorización de escritura.

@@ -283,6 +283,31 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (open == true) await load(task.ready ? task.json : task.zip);
   }
 
+  Future<void> simulateSong() async {
+    final s = session!;
+    final path = await pickBackup(
+      'Copia previa G1 · Simular sin escribir',
+      zipOnly: true,
+    );
+    if (path == null) return;
+    await s.check(s.index);
+    final result = jsonDecode(await run(['simulate-song', path, s.path]));
+    final changes = (result['cambios'] as Json).entries
+        .where((e) => e.value == true)
+        .map((e) => e.key);
+    if (!mounted) return;
+    await report(
+      context,
+      'Sólo simulación · Canción r${s.index + 1}',
+      [
+        '${result["bytes_distintos"]} bytes distintos · ${result["sectores"].length} sectores',
+        'Cambios: ${changes.isEmpty ? "ninguno" : changes.join(", ")}',
+        'Se preservan: ${result["preservados"].join(", ")}',
+        'Se ha comprobado la selección en memoria. No se envían datos al FM-1.',
+      ].join('\n\n'),
+    );
+  }
+
   Future<void> download(CaptureJob task, String port) async {
     final p = await Process.start(cli, ['dump', task.zip, '--port', port]);
     setState(() {
@@ -431,6 +456,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                             'Añadir copia',
                             'Verificar copia',
                             'Simular restauración',
+                            if (s != null) 'Simular sólo canción',
                             'Créditos',
                           ])
                             PopupMenuItem(value: label, child: Text(label)),
@@ -448,6 +474,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               await verify(context);
                             case 'Simular restauración':
                               await compare(context);
+                            case 'Simular sólo canción':
+                              await simulateSong();
                             case 'Créditos':
                               final text = await run(['credits']);
                               if (context.mounted) {
