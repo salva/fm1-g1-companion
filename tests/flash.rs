@@ -344,6 +344,72 @@ fn step_chords_swing_song_and_non_destructive_mode_switch() {
 }
 
 #[test]
+fn mixer_remaps_parts_and_arrangement_without_losing_other_layers() {
+    use fm1_h1::project::{convert, RenderInput};
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("song.json");
+    let image = Image {
+        bytes: fixture(),
+        manifest: json!({}),
+        checked: false,
+    };
+    let mut doc = convert(&image).unwrap();
+    // Layer 2 did not exist when section 1 was saved. It plays everywhere
+    // until the first manual toggle makes its membership explicit.
+    doc["music"]["arrangement"]["known_layers"] = json!([1]);
+    doc["music"]["arrangement"]["parts"] = json!([[1], []]);
+    doc["music"]["steps"] =
+        json!([{"step":0,"slot":0,"layer":1,"part":1,"note":60,"velocity":127}]);
+    fs::write(&source, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let apply = |v: Value| RenderInput::revise(&source, serde_json::from_value(v).unwrap());
+    let revised = apply(json!([
+        {"op":"toggle","section":1,"layer":2},
+        {"op":"duplicate","section":2},
+        {"op":"move","section":3,"to":1},
+        {"op":"mix","layer":1,"part":90,"volume":74,"adsr":[10,20,30,40],"lfo":[3,60,55,2]}
+    ]))
+    .unwrap();
+    assert_eq!(
+        revised["music"]["arrangement"]["parts"],
+        json!([[2], [1], [2]])
+    );
+    let input = RenderInput::build(&revised).unwrap();
+    let song = input.song().unwrap();
+    assert_eq!(song.frames(), 66150);
+    assert_eq!(song.song()[524], 90);
+    assert_eq!(
+        song.events().map(|e| e[4]).collect::<Vec<_>>(),
+        [90, 90, 1, 1]
+    );
+    assert_eq!(
+        song.layers().next().unwrap()[6..15],
+        [10, 20, 30, 40, 3, 60, 55, 2, 26]
+    );
+    let solo = apply(json!([{"op":"mix","layer":2,"solo":true}])).unwrap();
+    assert_eq!(
+        RenderInput::build(&solo).unwrap().song().unwrap().masks(),
+        [2, 2]
+    );
+    let muted =
+        apply(json!([{"op":"song","enabled":false},{"op":"mix","layer":1,"mute":true}])).unwrap();
+    assert_eq!(
+        music::midi(&RenderInput::build(&muted).unwrap().song().unwrap(), true)
+            .unwrap()
+            .1,
+        1
+    );
+    for bad in [
+        json!({"op":"mix","layer":1,"part":9}),
+        json!({"op":"mix","layer":0}),
+        json!({"op":"mix","layer":1,"lfo":[6,0,0,0]}),
+        json!({"op":"move","section":1,"to":3}),
+    ] {
+        assert!(apply(json!([bad])).is_err());
+    }
+    assert_eq!(RenderInput::read(&source).unwrap(), doc);
+}
+
+#[test]
 fn odd_meter_step_timing_and_whole_bar_limit() {
     use fm1_h1::project::{convert, RenderInput};
     let mut b = fixture();

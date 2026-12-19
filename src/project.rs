@@ -4,6 +4,7 @@ use crate::{
     flash::{instrument, Song},
 };
 use anyhow::{ensure, Context, Result};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
@@ -120,6 +121,99 @@ pub struct StepEdit {
     pub layer: u8,
 }
 
+/// One batch creates one new revision. Layer and arrangement indices are
+/// one-based, as on the panel. Keep protocol details out of the desktop UI.
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Change {
+    Mix {
+        layer: u8,
+        volume: Option<u8>,
+        mute: Option<bool>,
+        solo: Option<bool>,
+        knobs: Option<[u8; 4]>,
+        adsr: Option<[u8; 4]>,
+        lfo: Option<[u8; 4]>,
+        part: Option<u8>,
+    },
+    Effects {
+        fx: [u8; 4],
+    },
+    Song {
+        enabled: bool,
+    },
+    Toggle {
+        section: u8,
+        layer: u8,
+    },
+    Duplicate {
+        section: u8,
+    },
+    Remove {
+        section: u8,
+    },
+    Move {
+        section: u8,
+        to: u8,
+    },
+}
+
+fn layer_index(m: &Value, layer: u8) -> Result<usize> {
+    array(&m["layers"])?
+        .iter()
+        .position(|t| t["id"] == layer)
+        .context("Capa inexistente")
+}
+
+fn section_index(section: u8, n: usize) -> Result<usize> {
+    ensure!(
+        section > 0 && usize::from(section) <= n,
+        "Parte SONG inexistente"
+    );
+    Ok(usize::from(section - 1))
+}
+
+fn flags(list: &Value) -> Result<u16> {
+    let mut mask = 0;
+    for v in array(list)? {
+        let id = byte(v, 16)?;
+        ensure!(id != 0, "Identificador de capa inválido");
+        mask |= 1 << (id - 1);
+    }
+    Ok(mask)
+}
+
+fn ids(mask: u16) -> Value {
+    json!((1..=16)
+        .filter(|i| mask & (1 << (i - 1)) != 0)
+        .collect::<Vec<_>>())
+}
+
+fn controls(dest: &mut [u8], values: &Value, limits: [u8; 4]) -> Result<()> {
+    let values = array(values)?;
+    ensure!(values.len() == 4, "Se requieren cuatro controles");
+    for ((d, v), limit) in dest.iter_mut().zip(values).zip(limits) {
+        *d = byte(v, limit)?;
+    }
+    Ok(())
+}
+
+fn apply_arrangement(s: &mut [u8], arr: &Value) -> Result<()> {
+    let parts = array(&arr["parts"])?;
+    let active = arr["enabled"].as_bool().context("Estado SONG inválido")?;
+    ensure!(
+        parts.len() <= 16 && (!active || !parts.is_empty()),
+        "SONG requiere de 1 a 16 partes cuando está activo"
+    );
+    s[2316] = u8::from(active);
+    s[2317] = parts.len() as u8;
+    s[2318..2320].copy_from_slice(&flags(&arr["known_layers"])?.to_le_bytes());
+    for (out, part) in s[2320..].chunks_exact_mut(2).zip(parts) {
+        out.copy_from_slice(&flags(part)?.to_le_bytes());
+    }
+    Ok(())
+}
+
 // Keep untouched slots byte-identical (including H1's zero velocity
 // sentinel). Only slots removed from the document are cleared.
 fn apply_steps(s: &mut [u8], steps: &[Value]) -> Result<()> {
@@ -158,6 +252,137 @@ fn array(v: &Value) -> Result<&Vec<Value>> {
 }
 
 impl RenderInput {
+    pub fn revise(path: &Path, changes: Vec<Change>) -> Result<Value> {
+        ensure!(
+            (1..=256).contains(&changes.len()),
+            "Se necesitan entre 1 y 256 cambios"
+        );
+        let mut doc = Self::read(path)?;
+        let input = Self::build(&doc)?;
+        let current = usize::from(input.state[5]);
+        let m = &mut doc["music"];
+        for change in changes {
+            match change {
+                Change::Mix {
+                    layer,
+                    volume,
+                    mute,
+                    solo,
+                    knobs,
+                    adsr,
+                    lfo,
+                    part,
+                } => {
+                    ensure!(m["layers_enabled"] == true, "Las capas están desactivadas");
+                    let index = layer_index(m, layer)?;
+                    if let Some(part) = part {
+                        let label =
+                            instrument(part).context("Instrumento o algoritmo inexistente")?;
+                        m["layers"][index]["part"] = json!(part);
+                        m["layers"][index]["instrument"] = json!(label);
+                        for key in ["events", "steps"] {
+                            for e in m[key].as_array_mut().context("Faltan notas")? {
+                                if e["layer"] == layer {
+                                    e["part"] = json!(part);
+                                }
+                            }
+                        }
+                    }
+                    let track = &mut m["layers"][index];
+                    if let Some(v) = volume {
+                        ensure!(v <= 100, "Volumen 0–100");
+                        track["attenuation"] = json!(100 - v);
+                    }
+                    if let Some(v) = mute {
+                        track["mute"] = json!(v);
+                    }
+                    if let Some(v) = solo {
+                        track["solo"] = json!(v);
+                    }
+                    for (key, value) in [("knobs", knobs), ("adsr", adsr), ("lfo", lfo)] {
+                        if let Some(v) = value {
+                            track[key] = json!(v);
+                        }
+                    }
+                }
+                Change::Effects { fx } => {
+                    ensure!(
+                        current < 16 && current < usize::from(input.state[456]),
+                        "Banco de efectos no disponible"
+                    );
+                    m["instruments"][current]["fx"] = json!(fx);
+                }
+                Change::Song { enabled } => {
+                    let known = m["layers"]
+                        .as_array()
+                        .context("Faltan capas")?
+                        .iter()
+                        .map(|l| l["id"].clone())
+                        .collect::<Vec<_>>();
+                    let arr = &mut m["arrangement"];
+                    if enabled && array(&arr["parts"])?.is_empty() {
+                        arr["known_layers"] = json!(known);
+                        arr["parts"] = json!([known]);
+                    }
+                    arr["enabled"] = json!(enabled);
+                }
+                Change::Toggle { section, layer } => {
+                    layer_index(m, layer)?;
+                    ensure!(m["layers_enabled"] == true, "Las capas están desactivadas");
+                    let arr = &mut m["arrangement"];
+                    let bit = 1u16 << (layer - 1);
+                    let known = flags(&arr["known_layers"])?;
+                    // A previously unknown layer played in every part.
+                    if known & bit == 0 {
+                        arr["known_layers"] = ids(known | bit);
+                        for part in arr["parts"].as_array_mut().context("Faltan partes")? {
+                            *part = ids(flags(part)? | bit);
+                        }
+                    }
+                    let i = section_index(section, array(&arr["parts"])?.len())?;
+                    arr["parts"][i] = ids(flags(&arr["parts"][i])? ^ bit);
+                }
+                Change::Duplicate { section }
+                | Change::Remove { section }
+                | Change::Move { section, .. } => {
+                    let parts = m["arrangement"]["parts"]
+                        .as_array_mut()
+                        .context("Faltan partes")?;
+                    let i = section_index(section, parts.len())?;
+                    match change {
+                        Change::Duplicate { .. } => {
+                            ensure!(parts.len() < 16, "Máximo 16 partes");
+                            parts.insert(i + 1, parts[i].clone());
+                        }
+                        Change::Move { to, .. } => {
+                            let j = section_index(to, parts.len())?;
+                            let part = parts.remove(i);
+                            parts.insert(j, part);
+                        }
+                        _ => {
+                            ensure!(parts.len() > 1, "No se puede eliminar la última parte");
+                            parts.remove(i);
+                        }
+                    }
+                }
+            }
+        }
+        Self::build(&doc)?;
+        Ok(doc)
+    }
+
+    pub fn editor_info(&self) -> Result<Value> {
+        let song = self.song()?;
+        let mut info = song.musical_info();
+        info["music"] = musical(&song);
+        let current = self.state[5];
+        info["fx_index"] = json!((current < 16 && current < self.state[456]).then_some(current));
+        info["palette"] = json!((1..=144)
+            .filter_map(|part| instrument(part).map(|name| json!({"part":part,"name":name})))
+            .collect::<Vec<_>>());
+        Ok(info)
+    }
+
     pub fn song(&self) -> Result<Song<'_>> {
         Song::from_project(&self.state, &self.record)
     }
@@ -166,7 +391,7 @@ impl RenderInput {
         Self::build(&Self::read(path)?)
     }
 
-    fn read(path: &Path) -> Result<Value> {
+    pub fn read(path: &Path) -> Result<Value> {
         let mut bytes = Vec::new();
         File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
         ensure!(bytes.len() as u64 <= LIMIT, "Proyecto demasiado grande");
@@ -330,8 +555,32 @@ impl RenderInput {
         }
         sg[8] = byte(&m["step_grid"], 2)?;
         apply_steps(sg, array(&m["steps"])?)?;
+        apply_arrangement(sg, &m["arrangement"])?;
+        for (i, inst) in array(&m["instruments"])?.iter().take(16).enumerate() {
+            let pos = 24 + i * 24 + 13;
+            if inst["fx"] == json!(&input.state[pos..pos + 4]) {
+                continue;
+            }
+            ensure!(
+                i == usize::from(input.state[5]) && i < usize::from(input.state[456]),
+                "Solo se pueden editar los efectos del instrumento actual"
+            );
+            controls(
+                &mut input.state[pos..pos + 4],
+                &inst["fx"],
+                [100, 7, 100, 100],
+            )?;
+        }
         for (e, v) in input.record[12..split].chunks_exact_mut(8).zip(events) {
             e[2] = byte(&v["note"], 127)?;
+            let part = byte(&v["part"], 144)?;
+            if e[4] != part {
+                ensure!(
+                    e[5] != 0 && instrument(part).is_some(),
+                    "Cambio de instrumento no válido"
+                );
+                e[4] = part;
+            }
             let velocity = byte(&v["velocity"], 127)?;
             // Preserve H1's zero sentinel on untouched notes.
             if !(e[6] == 0 && e[3] & 1 != 0 && velocity == 127) {
@@ -344,12 +593,48 @@ impl RenderInput {
             let pos = split + 2060 + 16 * usize::from(id - 1);
             let layer = &mut input.record[pos..pos + 16];
             ensure!(layer[0] != 0, "Capa inexistente");
-            let knobs = array(&track["knobs"])?;
-            ensure!(knobs.len() == 4, "Se requieren cuatro controles");
-            for (dst, k) in layer[2..6].iter_mut().zip(knobs) {
-                *dst = byte(k, 100)?;
+            let part = byte(&track["part"], 144)?;
+            if layer[0] != part {
+                ensure!(instrument(part).is_some(), "Instrumento de capa no válido");
+                layer[0] = part;
             }
+            controls(&mut layer[2..6], &track["knobs"], [100; 4])?;
+            controls(&mut layer[6..10], &track["adsr"], [100; 4])?;
+            controls(&mut layer[10..14], &track["lfo"], [5, 100, 100, 6])?;
             layer[14] = byte(&track["attenuation"], 100)?;
+            layer[15] = (layer[15] & !3)
+                | u8::from(track["mute"] == true)
+                | (u8::from(track["solo"] == true) << 1);
+        }
+        // A mismatched part loses its layer when H1 loads the event.
+        let new = input.song()?;
+        let initial = &h["record"];
+        for i in 0..512 {
+            let s = new.song();
+            let id = s[1548 + i];
+            if s[12 + i] == 0 || id == 0 {
+                continue;
+            }
+            let pos = 2060 + 16 * usize::from(id - 1);
+            if initial[split + pos] != s[pos]
+                || initial[split + 524 + i] != s[524 + i]
+                || initial[split + 1548 + i] != id
+                || initial[split + 12 + i] == 0
+            {
+                ensure!(
+                    s[pos] != 0 && s[pos] == s[524 + i],
+                    "La nota STEP no pertenece a su capa"
+                );
+            }
+        }
+        for (i, e) in new.events().enumerate().filter(|(_, e)| e[5] > 0) {
+            let pos = split + 2060 + 16 * usize::from(e[5] - 1);
+            if initial[pos] != input.record[pos] || initial[12 + 8 * i + 4] != e[4] {
+                ensure!(
+                    input.record[pos] == e[4],
+                    "La nota LOOP no pertenece a su capa"
+                );
+            }
         }
         // Never silently ignore a requested edit, including unknown fields.
         let mut actual = musical(&input.song()?);

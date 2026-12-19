@@ -48,6 +48,16 @@ enum Command {
     },
     /// Convertir la canción vigente de una imagen en un proyecto autónomo.
     Project { source: PathBuf, output: PathBuf },
+    /// Validar y guardar una copia privada de un proyecto sin sobrescribir.
+    Save { source: PathBuf, output: PathBuf },
+    /// Aplicar una lista JSON de cambios de mezcla y arreglo.
+    Revise {
+        source: PathBuf,
+        output: PathBuf,
+        changes: String,
+    },
+    /// Datos del proyecto para el editor gráfico.
+    EditorInfo { source: PathBuf },
     /// Editar la capa de LOOP o STEP activa sin sobrescribir el proyecto.
     Edit {
         source: PathBuf,
@@ -255,6 +265,21 @@ fn save_project(path: &Path, doc: &serde_json::Value) -> Result<()> {
 
 fn main() -> Result<()> {
     let cli = Cli::parse();
+    if let Command::Revise {
+        source,
+        output,
+        changes,
+    } = cli.command
+    {
+        return save_project(
+            &output,
+            &RenderInput::revise(&source, serde_json::from_str(&changes)?)?,
+        );
+    }
+    if let Command::EditorInfo { source } = cli.command {
+        println!("{}", RenderInput::open(&source)?.editor_info()?);
+        return Ok(());
+    }
     if let Command::Sequence {
         source,
         output,
@@ -321,7 +346,9 @@ fn main() -> Result<()> {
             println!("{}", serde_json::to_string(&fm1_h1::g1::Device::ports()?)?);
             return Ok(());
         }
-        Command::Library { .. }
+        Command::Revise { .. }
+        | Command::EditorInfo { .. }
+        | Command::Library { .. }
         | Command::Edit { .. }
         | Command::Step { .. }
         | Command::Sequence { .. } => unreachable!(),
@@ -383,6 +410,7 @@ fn main() -> Result<()> {
         Command::Songs {
             action: Songs::List { source } | Songs::Extract { source, .. },
         }
+        | Command::Save { source, .. }
         | Command::Project { source, .. }
         | Command::Import { source, .. }
         | Command::Verify { source }
@@ -391,6 +419,9 @@ fn main() -> Result<()> {
         | Command::Export { source, .. }
         | Command::Play { source } => source,
     };
+    if let Command::Save { output, .. } = &cli.command {
+        return save_project(output, &RenderInput::read(source)?);
+    }
     if matches!(
         cli.command,
         Command::Inspect { .. } | Command::Play { .. } | Command::Export { .. }
@@ -411,6 +442,7 @@ fn main() -> Result<()> {
     let image = Image::open(source)?;
     warn_source(&image);
     match cli.command {
+        Command::Save { .. } => unreachable!(),
         Command::Project { output, .. } => save_project(&output, &project::convert(&image)?)?,
         Command::Songs {
             action: Songs::List { .. },
@@ -441,7 +473,9 @@ fn main() -> Result<()> {
             );
             publish(&output, |file| image.import(file))?;
         }
-        Command::Credits
+        Command::Revise { .. }
+        | Command::EditorInfo { .. }
+        | Command::Credits
         | Command::Step { .. }
         | Command::Sequence { .. }
         | Command::Library { .. }

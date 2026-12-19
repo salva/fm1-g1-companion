@@ -42,6 +42,13 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   LOOP → STEP con nota en capa 1 → LOOP reproduce el MIDI y WAV iniciales
   byte a byte. Falta comparar con una ejecución física del patrón.
 
+* P3 · Dos cancelaciones con SIGINT a 64 KiB en G1 0.1.0, sin publicar
+  archivos; siguiente lectura completa idéntica a la referencia. Quedan
+  desconexión física y comprobación directa de autoguardado.
+* P5 · Revisiones de mezcla, instrumentos, ADSR, LFO, FX y partes SONG.
+  En copias de la canción real se comprobó el cambio de PCM por separado
+  al editar volumen, instrumento y efectos.
+
 ## Orden de ejecución tras la [revisión adversarial](ADVERSARIAL-REVIEW.md)
 
 1. **P4a · RF-02, 07–09, 22.** Captura privada y conversión en un comando.

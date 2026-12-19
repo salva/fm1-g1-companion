@@ -53,6 +53,31 @@ limitada a 4 MiB. Cambios de estructura, longitud o número de eventos LOOP,
 resolución, capas adicionales y perfiles desconocidos quedan fuera del
 adaptador actual. No se reconstruyen sectores de flash.
 
+## Revisiones de mezcla y arreglo
+
+`save origen.json nuevo.json` valida y copia. `editor-info origen.json`
+devuelve el modelo efectivo, la paleta de instrumentos y el índice de FX
+activo (nulo si no está disponible). `revise` valida un lote de 1–256
+operaciones antes de publicar una sola revisión:
+
+```sh
+fm1-h1 revise origen.json nuevo.json '[
+  {"op":"mix","layer":1,"volume":80,"part":90,"adsr":[0,40,60,30]},
+  {"op":"effects","fx":[15,3,25,50]},
+  {"op":"duplicate","section":1},
+  {"op":"toggle","section":2,"layer":1}
+]'
+```
+
+Capas y partes empiezan en 1. `mix` acepta también `mute`, `solo`,
+`knobs` y `lfo` (forma 0–5, frecuencia, profundidad, destino 0–6).
+`part` reasigna LOOP y STEP juntos, manteniendo controles de capa.
+FX (eco, tiempo 0–7, espacio, tono) procesa la mezcla como en H1.
+Los porcentajes van de 0 a 100. El MIDI no reproduce la síntesis ni FX.
+`song` con `enabled` activa o suspende el arreglo; `move` usa `section`
+y `to`, `remove` elimina una parte. Se admiten hasta 16 partes.
+Solo tiene prioridad sobre SONG, que a su vez tiene prioridad sobre mute.
+
 ## Tiempo y edición STEP
 
 `step` y `slot` en JSON empiezan en 0. La lista se ordena por paso y
