@@ -1,8 +1,8 @@
 # Arquitectura del FM‑1 H1 Companion
 
-Diseño objetivo para los [requisitos](SPEC.md). La [CLI Python](../README.md)
-es el prototipo operativo. La extensión de flash, los nuevos comandos y las
-interfaces gráficas de este documento aún no están implementados.
+Diseño objetivo para los [requisitos](SPEC.md). El [README](../README.md)
+describe la CLI Python de captura y la CLI Rust de importación, extracción
+y audio. La extensión de flash por MIDI y las GUI siguen pendientes.
 
 ## Decisión de lenguaje
 

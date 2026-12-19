@@ -1,13 +1,78 @@
 # FM‑1 H1 Companion
 
-CLI local para guardar el **bucle activo** de un M‑VAVE FM‑1 con firmware H1
-mediante USB‑MIDI. No requiere instalar otro firmware ni acceder al almacenamiento
-USB. Probada en Linux con un FM‑1 y con el simulador de H1.
+Herramientas locales para preservar y reproducir música del M‑VAVE FM‑1 con H1:
+
+* **`fm1-h1` (Rust + C):** extrae la canción completa de una copia de flash
+  y regenera el audio con el motor de H1, sin conectar el instrumento.
+* **`fm1` (Python):** descarga el bucle activo por USB‑MIDI y permite
+  una preescucha genérica. La captura del bucle no incluye el arreglo SONG.
 
 Documentación: [requisitos](docs/SPEC.md) · [arquitectura](docs/ARCHITECTURE.md) ·
 [plan de implementación](docs/PLAN.md) · [decisiones tecnológicas](docs/IMPLEMENTATION-DECISIONS.md).
 
-## Primera copia
+## Extraer la canción de una copia de M‑Flasher
+
+En Linux, con Git, Rust/Cargo (probado con 1.93) y compilador C99. Si falta
+`repos/h1`, obtener el motor fijado por `build.rs` en un checkout nuevo:
+
+```sh
+git clone --no-checkout https://github.com/jakehandy/h1.git repos/h1
+git -C repos/h1 checkout --detach 144e131c909aeb47dbd3bfa72fbbc2de2a3383e9
+```
+
+Si ya existe ese checkout, empezar aquí. No se necesitan los submódulos del
+firmware. El motor queda enlazado en el binario: una vez compilado no se
+requieren el checkout, Python ni conexión a Internet.
+
+```sh
+cargo build --locked --release
+./target/release/fm1-h1 extract backups/flash.zip backups/cancion.zip
+```
+
+Como entrada se admite el `.bin` de **1 MiB** de [M‑Flasher](https://github.com/jvitkauskas/m-flasher)
+con su `.json` homónimo al lado, un ZIP que contenga ese par o un ZIP de
+imagen creado mediante `import`. Sustituye las rutas por las tuyas. La
+adquisición de la flash es externa al Companion; véase [preservación inicial](docs/PLAN.md#p0).
+
+```sh
+fm=./target/release/fm1-h1
+"$fm" verify backups/flash.zip
+"$fm" import backups/flash.zip backups/imagen.zip
+"$fm" inspect backups/imagen.zip
+"$fm" export backups/imagen.zip backups/cancion.mid
+"$fm" export backups/imagen.zip backups/cancion.wav
+"$fm" play backups/imagen.zip
+```
+
+`import` archiva todos los bytes de la flash junto con un manifiesto y sus
+sumas de comprobación. Conserva aparte los originales de M‑Flasher: el nuevo
+manifiesto solo copia metadatos seleccionados. Si falta el JSON todavía se
+puede importar el binario, pero la primera referencia de integridad será la
+de la importación. `verify` exige una referencia. Un tamaño o SHA‑256
+incorrectos detienen la operación. Los destinos existentes no se reemplazan.
+
+`extract` genera un **ZIP de canción**, distinto del ZIP de imagen:
+
+| Archivos | Contenido |
+|---|---|
+| `state.h1h1`, `loop.h1lp`, `song.h1sg`, `loop-song.bin` | Estado y registros originales; el último concatena bucle y canción para `h1_loop_load`. |
+| `loop.syx`, `loop.mid` | SysEx reconstruido, compatible con la CLI Python, y una vuelta de todas las capas. |
+| `cancion.mid` | Arreglo con partes SONG, solo y mute. No incluye timbres ni efectos. A partir de 15 pistas se reutilizan canales. |
+| `cancion.wav` | Una vuelta del arreglo con H1, MASTER al máximo, estéreo de 24 bits a 44,1 kHz, sin cola adicional. |
+| `cancion.json`, `SHA256SUMS` | Datos musicales, procedencia, versión del motor y sumas de los archivos. |
+
+`play` genera el WAV en un temporal y lo reproduce con `aplay` (paquete
+`alsa-utils`). `credits` muestra la licencia MIT del motor y créditos de
+muestras. Cada ejecución de la CLI renderiza una canción por el estado global
+del motor C.
+
+**Compatibilidad actual:** selección del estado A/B v9 y registro circular
+vigente con H1LP v2 y H1SG de 2352 bytes. Reproducción y extracción para modo
+LOOP con o sin SONG. El patrón STEP se conserva en H1SG, pero con STEP activo
+solo se admite inspección y archivo de la imagen. Se pueden archivar imágenes
+sin perfil musical reconocido. No se escribe en el FM‑1.
+
+## Descargar solo el bucle por USB‑MIDI
 
 Con Python 3.10+ y [uv](https://docs.astral.sh/uv/), desde este directorio:
 
@@ -40,7 +105,7 @@ completa hará falta ampliar la interfaz SysEx; no hay restauración en esta CLI
 El diseño de la futura [transferencia de flash](docs/flash.md) deja los permisos
 en el firmware y la interpretación de las imágenes en el Companion.
 
-## Escuchar o exportar sin conectar el FM‑1
+## Preescuchar o exportar un `.syx` con Python
 
 ```sh
 uv run fm1 export backups/toma-01.syx backups/toma-01.mid
@@ -57,12 +122,13 @@ efectos ni la mezcla del H1. No se usa la interfaz de audio USB.
 ## Pruebas
 
 ```sh
+cargo test --locked
 uv run python -m unittest discover -s tests
 uv run fm1 inspect tests/fixtures/export.syx
 ```
 
 La captura de prueba procede de `tests/export.txt` del simulador H1
 (`144e131`): 51 notas en tres pistas a 112 BPM. Para regenerarla desde el
-checkout opcional `repos/h1`, ejecuta `./build.sh --host` y después
-`app/build/host/h1_host tests/export.txt DIRECTORIO_VACÍO`. La CLI no depende
-del checkout del firmware.
+checkout `repos/h1`, ejecuta `./build.sh --host` y después
+`app/build/host/h1_host tests/export.txt DIRECTORIO_VACÍO`. Las pruebas de
+Rust generan imágenes sintéticas sin datos del usuario.

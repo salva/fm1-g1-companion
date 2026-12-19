@@ -1,8 +1,10 @@
 # Plan de implementación
 
 Objetivo inicial: **preservar la música antes de modificar el dispositivo**.
-El punto de partida es la CLI Python que conserva el bucle `.syx`; no hay
-todavía volcado completo. Este plan desarrolla la [especificación](SPEC.md)
+La CLI Python conserva el bucle `.syx`. La CLI Rust ya permite importar
+imágenes externas, extraer la canción vigente y escuchar o exportar el
+arreglo LOOP/SONG. El volcado completo directo por USB‑MIDI sigue pendiente.
+Este plan desarrolla la [especificación](SPEC.md)
 y aplica la [arquitectura](ARCHITECTURE.md) y las [decisiones de implementación](IMPLEMENTATION-DECISIONS.md).
 
 Hay dos rutas paralelas desde P1: **importar → interpretar → escuchar en
