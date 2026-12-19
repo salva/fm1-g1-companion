@@ -47,3 +47,14 @@ en RAM sobrescriba lo restaurado. El Companion conserva el original, comprueba
 la compatibilidad del mapa, prepara los sectores completos y verifica por
 relectura. Un CRC de transporte correcto no garantiza que el contenido sea
 válido para H1 ni que una restauración interrumpida sea atómica.
+
+## Simulación local
+
+`fm1-h1 simulate actual.zip anterior.zip` compara dos capturas G1 0.1.0
+verificadas del mismo identificador y mapa. La primera sirve de copia
+previa. Devuelve en JSON sectores de 4096 bytes, número de bytes distintos,
+huellas y resumen musical antes y después. Rechaza cualquier diferencia
+fuera de las tres regiones de usuario, incluida calibración. El resultado
+solo existe en RAM: se puede interrumpir sin modificar archivos ni dispositivo.
+Incluye ajustes y registro completo; todavía no permite cargar una canción
+aislada conservando los demás ajustes.

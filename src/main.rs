@@ -22,6 +22,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Simular en RAM la reposición de datos de usuario entre dos ZIP G1.
+    Simulate { current: PathBuf, backup: PathBuf },
     #[cfg(feature = "midir")]
     /// Enumerar puertos MIDI con entrada y salida sin transmitir mensajes.
     Ports,
@@ -341,6 +343,11 @@ fn main() -> Result<()> {
         return library(action);
     }
     let source = match &cli.command {
+        Command::Simulate { current, backup } => {
+            let report = fm1_h1::archive::simulate(&Image::open(current)?, &Image::open(backup)?)?;
+            println!("{}", serde_json::to_string_pretty(&report)?);
+            return Ok(());
+        }
         #[cfg(feature = "midir")]
         Command::Ports => {
             println!("{}", serde_json::to_string(&fm1_h1::g1::Device::ports()?)?);
@@ -473,7 +480,8 @@ fn main() -> Result<()> {
             );
             publish(&output, |file| image.import(file))?;
         }
-        Command::Revise { .. }
+        Command::Simulate { .. }
+        | Command::Revise { .. }
         | Command::EditorInfo { .. }
         | Command::Credits
         | Command::Step { .. }

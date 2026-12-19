@@ -54,6 +54,39 @@ fn fixture() -> Vec<u8> {
 }
 
 #[test]
+fn simulation_checks_protected_boundaries_and_result_without_writes() {
+    use fm1_h1::archive::simulate;
+    use sha2::{Digest, Sha256};
+    let image = |bytes: Vec<u8>| Image {
+        manifest: json!({"sha256":format!("{:x}",Sha256::digest(&bytes)),
+        "source":"G1 USB-MIDI","model":"FM-1","firmware":"G1","version":"0.1.0","identity":"test",
+        "map":1,"protocol":1,"base":"H1@144e131"}),
+        bytes,
+        checked: true,
+    };
+    let current = image(fixture());
+    let mut data = fixture();
+    state(&mut data, 0xfd000, 43, 142);
+    for i in [0xdbfff, 0xde000, 0xdffff] {
+        data[i] ^= 1;
+    }
+    let backup = image(data);
+    let report = simulate(&current, &backup).unwrap();
+    assert_eq!(report["sectores"].as_array().unwrap().len(), 4);
+    assert_eq!(report["antes"]["bpm"], 120);
+    assert_eq!(report["despues"]["bpm"], 142);
+    assert_eq!(current.bytes, fixture());
+    for i in [0xc7fff, 0xdc000, 0xddfff, 0xe0000, 0xfbfff, 0xfe000] {
+        let mut data = backup.bytes.clone();
+        data[i] ^= 1;
+        assert!(simulate(&current, &image(data)).is_err());
+    }
+    let mut other = image(fixture());
+    other.manifest["identity"] = json!("other");
+    assert!(simulate(&current, &other).is_err());
+}
+
+#[test]
 fn standalone_project_replays_original_and_applies_layer_changes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

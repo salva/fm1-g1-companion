@@ -29,6 +29,62 @@ pub struct Image {
     pub checked: bool,
 }
 
+/// Offline only: the candidate cannot be sent or published by this API.
+pub fn simulate(current: &Image, backup: &Image) -> Result<Value> {
+    for image in [current, backup] {
+        let m = &image.manifest;
+        ensure!(
+            image.checked
+                && image.bytes.len() == SIZE
+                && m["sha256"] == digest(&image.bytes)
+                && m["source"] == "G1 USB-MIDI"
+                && m["model"] == "FM-1"
+                && m["firmware"] == "G1"
+                && m["base"] == "H1@144e131"
+                && m["map"] == 1
+                && m["protocol"] == 1
+                && m["version"] == "0.1.0"
+                && m["identity"].as_str().is_some_and(|s| !s.is_empty()),
+            "Se requieren dos capturas verificadas G1 0.1.0 del mapa 1"
+        );
+    }
+    ensure!(
+        current.manifest["identity"] == backup.manifest["identity"],
+        "Identidades de dispositivo distintas"
+    );
+    let before = Song::parse(&current.bytes)?;
+    let mut candidate = current.bytes.clone();
+    let mut sectors = Vec::new();
+    let mut total = 0;
+    for (i, (dest, src)) in candidate
+        .chunks_exact_mut(4096)
+        .zip(backup.bytes.chunks_exact(4096))
+        .enumerate()
+    {
+        if dest == src {
+            continue;
+        }
+        let offset = i * 4096;
+        let region = match offset {
+            0xc8000..0xdc000 => "registro",
+            0xde000..0xe0000 => "bucle_antiguo",
+            0xfc000..0xfe000 => "estado",
+            _ => bail!("Diferencia en sector protegido {offset:#07x}; simulación rechazada"),
+        };
+        let changed = dest.iter().zip(src).filter(|(a, b)| a != b).count();
+        total += changed;
+        sectors.push(json!({"region":region,"inicio":offset,"bytes":changed}));
+        dest.copy_from_slice(src);
+    }
+    let after = Song::parse(&candidate)?;
+    ensure!(candidate == backup.bytes, "Resultado simulado incoherente");
+    Ok(
+        json!({"simulacion":true,"escritura":false,"actual":current.manifest["sha256"],
+        "resultado":digest(&candidate),"sectores":sectors,"bytes_distintos":total,
+        "antes":before.musical_info(),"despues":after.musical_info()}),
+    )
+}
+
 impl Image {
     #[cfg(feature = "midir")]
     pub(crate) fn from_g1(bytes: Vec<u8>, mut manifest: Value) -> Self {
