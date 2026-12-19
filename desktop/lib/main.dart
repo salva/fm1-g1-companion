@@ -11,6 +11,7 @@ import 'session.dart';
 import 'editor.dart';
 import 'library.dart';
 import 'capture.dart';
+import 'history.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -101,6 +102,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   Future<void> load(String path) async {
     session = await Session.open(path);
+  }
+
+  Future<void> recover() async {
+    final restored = await recoverSession(context);
+    if (restored != null) session = restored;
+  }
+
+  Future<void> revision({bool redo = false}) async {
+    final s = session!;
+    final i = await chooseRevision(context, s, redo: redo);
+    if (i != null) await s.jump(i);
   }
 
   Future<void> choose() async {
@@ -340,16 +352,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         if (s != null) ...{
           const SingleActivator(LogicalKeyboardKey.keyS, control: true): () =>
               work(() => save('json')),
-          if (s.index > 0)
+          if (s.parent != null)
             const SingleActivator(LogicalKeyboardKey.keyZ, control: true): () =>
-                work(() => s.jump(s.index - 1)),
-          if (s.index + 1 < s.history.length)
+                work(() => s.jump(s.parent!)),
+          if (s.children.isNotEmpty)
             const SingleActivator(
               LogicalKeyboardKey.keyZ,
               control: true,
               shift: true,
             ): () =>
-                work(() => s.jump(s.index + 1)),
+                work(() => revision(redo: true)),
           const SingleActivator(LogicalKeyboardKey.space): () {
             if (!busy) {
               if (player == null) {
@@ -399,6 +411,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                         itemBuilder: (_) => [
                           for (final label in [
                             'Abrir biblioteca',
+                            'Recuperar sesión',
                             'Añadir copia',
                             'Verificar copia',
                             'Simular restauración',
@@ -411,6 +424,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                             case 'Abrir biblioteca':
                               final path = await browse(context);
                               if (path != null) await load(path);
+                            case 'Recuperar sesión':
+                              await recover();
                             case 'Añadir copia':
                               await collect(context);
                             case 'Verificar copia':
@@ -490,17 +505,24 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                   ],
                 ),
               if (s == null)
-                const Expanded(
+                Expanded(
                   child: Center(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.piano_outlined, size: 80),
-                        Text(
+                        const Icon(Icons.piano_outlined, size: 80),
+                        const Text(
                           'Abre una canción o descarga tu FM-1',
                           style: TextStyle(fontSize: 24),
                         ),
-                        Text('Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN'),
+                        const Text(
+                          'Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN',
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: busy ? null : () => work(recover),
+                          icon: const Icon(Icons.history),
+                          label: const Text('Recuperar sesión'),
+                        ),
                       ],
                     ),
                   ),
@@ -561,17 +583,22 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                           tooltip: delta < 0 ? 'Deshacer' : 'Rehacer',
                           onPressed:
                               busy ||
-                                  s.index + delta < 0 ||
-                                  s.index + delta >= s.history.length
+                                  (delta < 0
+                                      ? s.parent == null
+                                      : s.children.isEmpty)
                               ? null
-                              : () => work(() => s.jump(s.index + delta)),
+                              : () => work(
+                                  () => delta < 0
+                                      ? s.jump(s.parent!)
+                                      : revision(redo: true),
+                                ),
                           icon: Icon(delta < 0 ? Icons.undo : Icons.redo),
                         ),
                       IconButton(
                         color: Colors.white,
-                        tooltip: 'Abrir carpeta de revisiones',
-                        onPressed: () => Process.run('xdg-open', [s.dir.path]),
-                        icon: const Icon(Icons.folder_copy_outlined),
+                        tooltip: 'Historial y ramas',
+                        onPressed: busy ? null : () => work(() => revision()),
+                        icon: const Icon(Icons.history),
                       ),
                     ],
                   ),

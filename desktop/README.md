@@ -32,6 +32,12 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   la ventana es estrecha. Arrastra K1–4 verticalmente, usa ↑/↓ o pulsa
   para escribir el valor. También permite transponer y editar ENV y LFO.
 * **Mezcla**: ajusta los canales y los efectos de la mezcla.
+* **Historial y ramas** (reloj junto a Rehacer): vuelve a cualquier revisión.
+  Editar desde un punto anterior conserva las otras ramas; si hay más de una,
+  Rehacer permite elegir. «Recuperar sesión» al inicio o desde Biblioteca
+  recupera el árbol y verifica la huella de la versión elegida antes de abrir.
+  Si se pierde el índice o quedó un JSON aislado, se puede importar como
+  documento independiente. Los nombres locales y el árbol no viajan en el JSON.
 * **Pasos · STEP**: elige una página de 16 pasos y una de las ocho posiciones
   compartidas. Cada posición admite una capa o el instrumento actual.
   Cambiar de pestaña no cambia el patrón activo. Para editar el otro
