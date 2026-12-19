@@ -178,8 +178,9 @@ Pruebas transversales, además de los desvíos de cada fila:
    ni añadir cola tras la última vuelta.
 9. **Ritmo y máscaras** (UC21,26–30,36): 7/8, un compás, 1/8, swing 100:
    siete pasos, 64,32 y 31,68 ticks alternos, cada vuelta empieza larga;
-   dos vueltas = 704,64 ticks → 705 en MIDI. En LOOP y STEP añadir una nota
-   sin capa de altura distinta: sigue disparándose en audio y MIDI con Solo
+   dos vueltas = 704,64 ticks → 705 en MIDI. Partir de un LOOP sintético
+   con una nota sin capa de altura distinta y crear otra así en STEP:
+   sigue disparándose en audio y MIDI con Solo
    ajeno, SONG vacío de capas en esa parte y silencio de pistas. Sin capas
    habilitadas no se filtran ataques por máscara y el motor usa el instrumento
    actual; no atribuir timbre H1 al MIDI. Probar sin arpegiador ni FX.
