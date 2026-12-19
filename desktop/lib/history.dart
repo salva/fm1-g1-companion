@@ -76,15 +76,17 @@ Future<List<Recovery>> scanSessions(Directory root) async {
     }
     try {
       final known = <String>{};
-      if (await File('${d.path}/session.v1').exists()) {
+      if (await File('${d.path}/session.v1').exists() ||
+          await File('${d.path}/branches.v1').exists()) {
         try {
           final s = await Session.readDirectory(d);
           results.add((
             label: s.source.split('/').last,
-            detail: '${describe(s, s.index)} · ${s.history.length} revisiones',
+            detail:
+                '${s.rebuilt ? "Índice perdido · elige revisión · " : ""}${describe(s, s.index)} · ${s.history.length} revisiones',
             session: s,
             orphan: null,
-            date: await s.head.lastModified(),
+            date: await (s.rebuilt ? s.tree : s.head).lastModified(),
           ));
           known.addAll(s.history);
         } catch (_) {

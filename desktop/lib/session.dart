@@ -31,6 +31,8 @@ class Session {
   static Directory get root =>
       Directory('${Platform.environment['HOME']!}/.local/share/fm1-companion');
   File get head => File('${dir.path}/session.v1');
+  File get tree => File('${dir.path}/branches.v1');
+  bool rebuilt = false;
   static final fileName = RegExp(r'^\d{5,}\.json$');
   Json info = {};
   String get path => history[index];
@@ -71,7 +73,21 @@ class Session {
     Future<String> Function(List<String>) invoke = run,
   }) async {
     final file = File('${dir.path}/session.v1');
-    final Json data = jsonDecode(await file.readAsString());
+    try {
+      return _parse(dir, invoke, jsonDecode(await file.readAsString()));
+    } catch (_) {
+      final branches = File('${dir.path}/branches.v1');
+      if (!await branches.exists()) rethrow;
+      return _parse(dir, invoke, jsonDecode(await branches.readAsString()))
+        ..rebuilt = true;
+    }
+  }
+
+  static Session _parse(
+    Directory dir,
+    Future<String> Function(List<String>) invoke,
+    Json data,
+  ) {
     if (data['v'] != 1) throw const FormatException('Sesión incompatible');
     final s = Session(data['source'], dir, invoke: invoke);
     final names = <String>{};
@@ -100,8 +116,11 @@ class Session {
         .open(mode: FileMode.append);
     try {
       await lock.lock(FileLock.exclusive);
-      final current = await head.exists() ? await readDirectory(dir) : null;
-      if ((current?.generation ?? 0) != generation) {
+      final current = await head.exists() || await tree.exists()
+          ? await readDirectory(dir)
+          : null;
+      if ((current?.generation ?? 0) != generation ||
+          (current?.rebuilt ?? false) != rebuilt) {
         throw StateError(
           'Otra ventana modificó la sesión. Vuelve a abrirla desde Sesiones.',
         );
@@ -124,7 +143,15 @@ class Session {
       }),
       flush: true,
     );
+    // The branch record is independent of navigation. If the head is lost,
+    // offer the tree at the last edit; never infer a parent from file names.
+    if (node != null || !await tree.exists()) {
+      final copy = File('${tree.path}.tmp');
+      await copy.writeAsString(await pending.readAsString(), flush: true);
+      await copy.rename(tree.path);
+    }
     await pending.rename(head.path);
+    rebuilt = false;
     if (node != null) {
       revisions.add(node);
       history.add('${dir.path}/${node["file"]}');

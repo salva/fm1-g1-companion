@@ -57,6 +57,13 @@ void main() {
       expect(s.path, isNot(orphan));
       expect(await File(orphan).exists(), isTrue);
       await s.head.delete();
+      final recovered = await Session.readDirectory(dir, invoke: invoke);
+      expect(recovered.rebuilt, isTrue);
+      expect(recovered.parent, 0);
+      await recovered.jump(0);
+      expect(recovered.children, [1]);
+      await s.head.delete();
+      await s.tree.delete();
       expect(
         (await scanSessions(root)).where((r) => r.orphan != null),
         hasLength(3),
