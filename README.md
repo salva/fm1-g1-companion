@@ -98,17 +98,19 @@ en modo STEP. `inspect` muestra la longitud efectiva en `pasos_activos`.
 
 ```sh
 fm=./target/release/fm1-h1
+"$fm" ports
 "$fm" info
 "$fm" dump backups/flash.zip
 "$fm" verify backups/flash.zip
 "$fm" extract backups/flash.zip backups/cancion.zip
 ```
 
-`info` obtiene la identidad del instrumento, incluida la versión cuando
+`ports` enumera pares MIDI sin transmitir. `info` obtiene la identidad del instrumento, incluida la versión cuando
 está disponible. Si hay varios puertos, indicar por ejemplo `--port 'G1 FM-1'`.
 `dump` requiere [G1](firmware/g1/README.md). Dejar el instrumento en reposo
 sin grabar ni reproducir, esperar al autoguardado y no tocar el panel durante
-la lectura. El destino se publica tras comprobar cada página, el CRC final
+la lectura. Ctrl+C cancela `capture` o `dump` durante la transferencia y
+libera la sesión de G1. El destino se publica tras comprobar cada página, el CRC final
 y la relectura del archivo. H1 original permite capturar el bucle mediante
 `fm1 backup`, pero no la flash por este protocolo.
 

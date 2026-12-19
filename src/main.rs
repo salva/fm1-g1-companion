@@ -23,6 +23,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     #[cfg(feature = "midir")]
+    /// Enumerar puertos MIDI con entrada y salida sin transmitir mensajes.
+    Ports,
+    #[cfg(feature = "midir")]
     /// Consultar el firmware instalado, versión y capacidades.
     Info {
         #[arg(long, default_value = "FM-1")]
@@ -313,6 +316,11 @@ fn main() -> Result<()> {
         return library(action);
     }
     let source = match &cli.command {
+        #[cfg(feature = "midir")]
+        Command::Ports => {
+            println!("{}", serde_json::to_string(&fm1_h1::g1::Device::ports()?)?);
+            return Ok(());
+        }
         Command::Library { .. }
         | Command::Edit { .. }
         | Command::Step { .. }
@@ -335,13 +343,24 @@ fn main() -> Result<()> {
                     output.extension().is_some_and(|e| e == "zip"),
                     "Destino esperado: .zip"
                 );
+                use std::sync::atomic::{AtomicBool, Ordering};
+                static CANCEL: AtomicBool = AtomicBool::new(false);
+                ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
+                let check = || -> Result<()> {
+                    ensure!(!CANCEL.load(Ordering::Relaxed), "Descarga cancelada");
+                    Ok(())
+                };
                 publish(output, |file| {
                     let image = device.dump(info, |n| {
-                        if n % 131072 == 0 {
+                        check()?;
+                        if n % 32768 == 0 {
                             eprintln!("{} KiB / 1024 KiB", n / 1024);
                         }
+                        Ok(())
                     })?;
-                    image.import(file)
+                    check()?;
+                    image.import(file)?;
+                    check()
                 })?;
                 if let Command::Capture { project, .. } = &cli.command {
                     Image::open(output)
@@ -431,7 +450,9 @@ fn main() -> Result<()> {
         | Command::Play { .. }
         | Command::Export { .. } => unreachable!(),
         #[cfg(feature = "midir")]
-        Command::Info { .. } | Command::Dump { .. } | Command::Capture { .. } => unreachable!(),
+        Command::Ports | Command::Info { .. } | Command::Dump { .. } | Command::Capture { .. } => {
+            unreachable!()
+        }
         Command::Verify { .. } => {
             ensure!(
                 image.checked,

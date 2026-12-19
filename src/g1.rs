@@ -105,6 +105,23 @@ fn match_page_session_crc_and_7bit_mask() {
 }
 
 impl Device {
+    /// Enumerate paired ports without transmitting to unrelated MIDI devices.
+    pub fn ports() -> Result<Vec<String>> {
+        let input = MidiInput::new("Companion ports in")?;
+        let output = MidiOutput::new("Companion ports out")?;
+        let destinations: Vec<_> = output
+            .ports()
+            .iter()
+            .filter_map(|p| output.port_name(p).ok())
+            .collect();
+        Ok(input
+            .ports()
+            .iter()
+            .filter_map(|p| input.port_name(p).ok())
+            .filter(|name| destinations.contains(name))
+            .collect())
+    }
+
     pub fn open(port: &str) -> Result<Self> {
         let mut input = MidiInput::new("Companion in")?;
         input.ignore(Ignore::None);
@@ -231,7 +248,11 @@ impl Device {
         Ok(info)
     }
 
-    pub fn dump(&mut self, mut info: Value, progress: impl Fn(usize)) -> Result<Image> {
+    pub fn dump(
+        &mut self,
+        mut info: Value,
+        progress: impl Fn(usize) -> Result<()>,
+    ) -> Result<Image> {
         ensure!(
             info["flash_read"] == true
                 && info["protocol"] == 1
@@ -240,6 +261,7 @@ impl Device {
             "El dispositivo no ofrece lectura de flash G1 v1"
         );
         let result = (|| {
+            progress(0)?;
             ensure!(
                 self.command(b'B', 0)?.is_empty(),
                 "Inicio de sesión incorrecto"
@@ -249,7 +271,7 @@ impl Device {
                 let data = self.command(b'R', i)?;
                 ensure!(data.len() == PAGE, "Tamaño incorrecto en página {i}");
                 bytes.extend(data);
-                progress(bytes.len());
+                progress(bytes.len())?;
             }
             let end = self.command(b'E', 0)?;
             let crc = crc32fast::hash(&bytes);
