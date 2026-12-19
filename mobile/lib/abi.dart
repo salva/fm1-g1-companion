@@ -1,0 +1,105 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+typedef _Status = Int32 Function(Int64);
+typedef _Read = Int64 Function(Int64, Uint32, Pointer<Uint8>, Size);
+typedef _Open = Int64 Function(Pointer<Uint8>, Size);
+
+class Song {
+  final Map<String, dynamic> info;
+  final Uint8List project, midi;
+  Song(this.info, this.project, this.midi);
+}
+
+class AbiError implements Exception {
+  final int code;
+  AbiError(this.code);
+  @override
+  String toString() => switch (code) {
+    2 => 'Importación cancelada.',
+    -2 => 'Hay otra importación en curso.',
+    -4 => 'Archivo ilegible o integridad incorrecta.',
+    -5 => 'Proyecto o perfil H1 incompatible.',
+    -6 => 'No se pudo preparar la exportación.',
+    _ => 'Error de la biblioteca FM-1 ($code).',
+  };
+}
+
+class Abi {
+  final DynamicLibrary _lib;
+  Abi({DynamicLibrary? library})
+    : _lib =
+          library ??
+          (Platform.isIOS
+              ? DynamicLibrary.process()
+              : DynamicLibrary.open(
+                  Platform.isLinux
+                      ? '${File(Platform.resolvedExecutable).parent.path}/lib/libfm1_h1.so'
+                      : 'libfm1_h1.so',
+                )) {
+    if (_lib.lookupFunction<Uint32 Function(), int Function()>(
+          'fm1_abi_version',
+        )() !=
+        1) {
+      throw StateError('ABI FM-1 incompatible');
+    }
+  }
+  late final _open = _lib
+      .lookupFunction<_Open, int Function(Pointer<Uint8>, int)>('fm1_v1_open');
+  late final _poll = _lib.lookupFunction<_Status, int Function(int)>(
+    'fm1_v1_poll',
+  );
+  late final _cancel = _lib.lookupFunction<_Status, int Function(int)>(
+    'fm1_v1_cancel',
+  );
+  late final _close = _lib.lookupFunction<_Status, int Function(int)>(
+    'fm1_v1_close',
+  );
+  late final _read = _lib
+      .lookupFunction<_Read, int Function(int, int, Pointer<Uint8>, int)>(
+        'fm1_v1_read',
+      );
+  int? _active;
+
+  void cancel() {
+    final id = _active;
+    if (id != null) _cancel(id);
+  }
+
+  Uint8List _copy(int id, int kind) => using((arena) {
+    final size = _read(id, kind, nullptr, 0);
+    if (size <= 0) throw AbiError(size);
+    final out = arena<Uint8>(size);
+    final written = _read(id, kind, out, size);
+    if (written != size) throw AbiError(written);
+    return Uint8List.fromList(out.asTypedList(size));
+  });
+
+  Future<Song> load(String path) async {
+    final id = using((arena) {
+      final name = path.toNativeUtf8(allocator: arena);
+      return _open(name.cast(), name.length);
+    });
+    if (id <= 0) throw AbiError(id);
+    _active = id;
+    try {
+      while (true) {
+        final state = _poll(id);
+        if (state == 1) break;
+        if (state != 0 && state != 3) throw AbiError(state);
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      final info =
+          jsonDecode(utf8.decode(_copy(id, 1))) as Map<String, dynamic>;
+      if (info['v'] != 1) throw AbiError(-8);
+      return Song(info, _copy(id, 2), _copy(id, 3));
+    } finally {
+      _active = null;
+      if (_close(id) != 0) throw AbiError(-8);
+    }
+  }
+}

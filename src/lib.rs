@@ -1,3 +1,4 @@
+pub mod abi;
 pub mod archive;
 pub mod flash;
 #[cfg(feature = "midir")]
