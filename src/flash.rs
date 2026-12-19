@@ -8,6 +8,16 @@ const PAGE: usize = 256;
 const SLOT: usize = 5 * 4096;
 const SONG_SIZE: usize = 2352;
 
+fn instrument(part: u8) -> Option<String> {
+    const NAMES: [&str; 16] = [
+        "COZY", "ORBIT", "KOI", "HAUNT", "TIDE", "PIP", "BONK", "URCHIN", "TWANG", "LAVA", "KNOT",
+        "INK", "BARD", "TURBO", "TILT", "PLUNK",
+    ];
+    let index = part.checked_sub(1)?;
+    let name = NAMES.get(usize::from(index / 8))?;
+    Some(format!("{name} {}", index % 8 + 1))
+}
+
 fn u16_at(b: &[u8], i: usize) -> u16 {
     u16::from_le_bytes(b[i..i + 2].try_into().unwrap())
 }
@@ -288,7 +298,22 @@ impl<'a> Song<'a> {
             .collect()
     }
 
+    pub fn summary(bytes: &'a [u8]) -> Value {
+        match Self::parse(bytes) {
+            Ok(song) => song.musical_info(),
+            Err(error) => json!({"no_disponible":error.to_string()}),
+        }
+    }
+
     pub fn describe(&self) -> Value {
+        let mut info = self.musical_info();
+        info["estado"] =
+            json!({"offset":self.state.offset,"secuencia":self.state.sequence,"version":9});
+        info["registro"] = json!({"offset":self.record.offset,"secuencia":self.record.sequence});
+        info
+    }
+
+    fn musical_info(&self) -> Value {
         let (num, den) = self.meter();
         let layers = self
             .masks()
@@ -301,13 +326,12 @@ impl<'a> Song<'a> {
             })
             .collect::<Vec<_>>();
         json!({
-            "estado":{"offset":self.state.offset,"secuencia":self.state.sequence,"version":9},
-            "registro":{"offset":self.record.offset,"secuencia":self.record.sequence},
             "bpm":self.bpm(),"compas":format!("{num}/{den}"),"ticks_bucle":self.ticks(),
+            "duracion_segundos":(self.song()[4]==0).then(|| self.frames() as f64 / 44100.0),
             "notas_bucle":self.events().filter(|e|e[3]&1!=0).count(),
             "notas_STEP":self.song()[12..524].iter().filter(|&&v|v!=0).count(),
             "capas":self.layers().enumerate().filter(|(_,l)|l[0]>0).map(|(i,l)|json!({
-                "capa":i+1,"parte":l[0],"notas":self.events().filter(|e|e[5] as usize==i+1 && e[3]&1!=0).count()
+                "capa":i+1,"parte":l[0],"instrumento":instrument(l[0]),"notas":self.events().filter(|e|e[5] as usize==i+1 && e[3]&1!=0).count()
             })).collect::<Vec<_>>(),
             "modo":if self.song()[4]==0 {"LOOP"} else {"STEP"},
             "SONG":{"activo":self.song()[2316]==1,"capas_por_parte":layers},

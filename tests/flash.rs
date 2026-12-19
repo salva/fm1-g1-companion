@@ -125,7 +125,9 @@ fn library_rebuilds_and_keeps_multiple_versions() {
     assert_eq!(list.len(), 2);
     assert_eq!(
         list.iter()
-            .filter(|v| v["contenido"]["registros"][0]["completa"] == true)
+            .filter(|v| v["contenido"]["capas"][0]["instrumento"] == "COZY 1"
+                && v["contenido"]["duracion_segundos"] == 1.0
+                && v["contenido"].get("registros").is_none())
             .count(),
         1
     );

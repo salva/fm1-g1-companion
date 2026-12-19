@@ -89,7 +89,7 @@ incorrectos detienen la operación. Los destinos existentes no se reemplazan.
 muestras. Cada ejecución de la CLI renderiza una canción por el estado global
 del motor C.
 
-## Biblioteca y versiones anteriores
+## Biblioteca de canciones
 
 ```sh
 fm=./target/release/fm1-h1
@@ -104,13 +104,10 @@ mismos bytes conserva el primer manifiesto. `library list` reconstruye el
 catálogo desde los ZIP, informa de entradas dañadas y sigue con las demás.
 Los archivos de la biblioteca se pueden usar directamente como entrada.
 
-`songs list` separa los estados A/B, los registros íntegros y las incidencias.
-Para recuperar una versión, sustituye `actual` por su `id` hexadecimal en
-esa imagen. Es una posición física que puede reutilizarse en otra captura.
-Los registros anteriores se guardan con su procedencia y sus bytes originales
-(`registro.json`, `registro.bin`). Si el formato es compatible se separan
-también el bucle y el arreglo. No se asignan a una toma antigua los ajustes
-actuales. Los registros dañados o abandonados solo se conservan en la imagen.
+`songs list` muestra la canción vigente en el momento de la copia, con su
+tempo, compás, capas, instrumentos y arreglo. Para conservar una canción
+antes de empezar otra, guarda una copia con `dump` y añádela a la biblioteca.
+El registro circular del FM‑1 es interno y no equivale a una lista de canciones.
 
 **Compatibilidad actual:** selección del estado A/B v9 y registro circular
 vigente con H1LP v2 y H1SG de 2352 bytes. Reproducción y extracción para modo

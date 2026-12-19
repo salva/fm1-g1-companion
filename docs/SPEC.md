@@ -30,10 +30,10 @@ operación local.
 
 | ID | Requisito |
 |---|---|
-| RF-07 | Sin conectar el FM‑1, el usuario podrá abrir una imagen, consultar su contenido y distinguir el estado vigente de los registros anteriores, incompletos o dañados. |
-| RF-08 | El usuario podrá extraer la canción vigente y las versiones anteriores recuperables. El Companion indicará qué elementos ha recuperado y cuáles faltan, sin presentar registros parciales como canciones completas. |
+| RF-07 | Sin conectar el FM‑1, el usuario podrá abrir una imagen y consultar la canción que seleccionaría el aparato al arrancar. |
+| RF-08 | El usuario podrá extraer la canción vigente. El Companion indicará qué elementos faltan, sin presentar registros parciales como canciones completas. |
 | RF-09 | El usuario podrá consultar tempo, compás, duración, notas, capas, instrumentos, patrones STEP, arreglo SONG y ajustes de sonido cuando estén disponibles en la copia. |
-| RF-10 | El usuario podrá organizar y conservar varias canciones y versiones en una biblioteca local, independientemente de la capacidad del FM‑1. La extracción y la edición conservarán intacta la imagen original. |
+| RF-10 | El usuario podrá organizar canciones, copias guardadas en distintos momentos y ediciones locales. Los registros residuales del almacenamiento circular no son versiones de biblioteca. La extracción y la edición conservarán intacta la imagen original. |
 | RF-11 | Si el formato de H1 es desconocido, el Companion permitirá conservar la imagen sin interpretarla e indicará qué operaciones no están disponibles. |
 | RF-19 | El usuario podrá importar sin conexión imágenes de M‑Flasher, comprobarlas con el JSON asociado cuando exista y distinguir procedencia, integridad y compatibilidad musical. |
 

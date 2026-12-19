@@ -173,10 +173,10 @@ ejecución de `repos/h1/`, que está ignorado por Git.
   integridad, secuencias y versiones antes de interpretar H1LR, H1LP y H1SG.
   Diferenciar registro vigente, anterior, abandonado, dañado y desconocido.
   Un segmento puede contener varios registros; no equivale a una canción.
-* El lector histórico no sustituye al algoritmo que elige el estado activo.
-  Guardar procedencia por campo (captura, offset, versión y registro). Un
-  bucle antiguo puede carecer del estado de sonido contemporáneo: marcarlo
-  parcial, sin atribuirle silenciosamente los ajustes actuales.
+* La biblioteca presenta solo la canción vigente de cada captura. Los
+  registros internos del anillo sirven para seleccionar el estado activo,
+  no para crear canciones adicionales. Guardar procedencia por campo
+  (captura, offset, versión y registro).
 * Una canción editable es una revisión derivada con referencia al original,
   datos musicales y disponibilidad explícita de cada componente. Las ediciones
   generan nuevas revisiones. Desconocidos se conservan en origen; si no se

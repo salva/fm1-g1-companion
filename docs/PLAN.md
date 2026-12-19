@@ -135,12 +135,13 @@ Registrar por variante de chip y firmware qué se ha probado. No extrapolar
 al dispositivo original sin resolver antes la preservación de P0.
 
 ## P4
-### Recuperar y organizar música · requiere importación P1 · RF‑07–11, 19
+### Organizar la canción vigente de cada copia · requiere importación P1 · RF‑07–11, 19
 
 * Implementar `inspect`, `songs list` y `songs extract` por perfil. Generar
   casos de referencia con H1: A/B, registro antiguo, giro de secuencia,
   toma interrumpida, varias versiones, STEP, SONG y capas. Comparar con
-  la selección de arranque del código real. Separar exploración histórica.
+  la selección de arranque del código real. La recuperación de guardados
+  residuales del anillo queda fuera del alcance del producto.
 * Incorporar biblioteca local, revisiones y procedencia por componente.
   Probar ausencia de estado contemporáneo, versiones desconocidas, pérdida
   del índice, reimportación y edición sin cambiar el hash del original.

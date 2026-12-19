@@ -2,7 +2,7 @@ use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
 use fm1_h1::{
     archive::{extract, recover, Image},
-    flash::{Inventory, Song},
+    flash::Song,
     music,
 };
 use std::{
@@ -40,7 +40,7 @@ enum Command {
     Verify { source: PathBuf },
     /// Consultar el estado y las partes de la canción vigente.
     Inspect { source: PathBuf },
-    /// Explorar los registros de una captura sin conectar el instrumento.
+    /// Consultar y extraer la canción del FM-1 sin conectar el instrumento.
     Songs {
         #[command(subcommand)]
         action: Songs,
@@ -62,7 +62,7 @@ enum Command {
 
 #[derive(Subcommand)]
 enum Songs {
-    /// Mostrar el registro vigente, los históricos y los daños detectados.
+    /// Mostrar la canción vigente de la captura.
     List { source: PathBuf },
     /// Guardar un registro por su id hexadecimal o «actual».
     Extract {
@@ -142,7 +142,7 @@ fn library(action: Library) -> Result<()> {
                                 == image.manifest["sha256"].as_str() =>
                     {
                         row["origen"] = image.manifest;
-                        row["contenido"] = Inventory::scan(&image.bytes)?.describe();
+                        row["contenido"] = Song::summary(&image.bytes);
                     }
                     result => {
                         errors += 1;
@@ -235,7 +235,7 @@ fn main() -> Result<()> {
         Command::Songs {
             action: Songs::List { .. },
         } => {
-            let mut list = Inventory::scan(&image.bytes)?.describe();
+            let mut list = Song::summary(&image.bytes);
             list["flash_sha256"] = image.manifest["sha256"].clone();
             println!("{}", serde_json::to_string_pretty(&list)?);
         }
