@@ -34,6 +34,9 @@ STEP ni todos los ajustes de sonido. En el código de H1, `core/h1.c` separa
 `h1_loop_export()` del registro `h1_song()` (H1SG). Para preservar la canción
 completa hará falta ampliar la interfaz SysEx; no hay restauración en esta CLI.
 
+El diseño de la futura [transferencia de flash](docs/flash.md) deja los permisos
+en el firmware y la interpretación de las imágenes en el Companion.
+
 ## Escuchar o exportar sin conectar el FM‑1
 
 ```sh
