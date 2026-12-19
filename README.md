@@ -4,6 +4,8 @@ CLI local para guardar el **bucle activo** de un M‑VAVE FM‑1 con firmware H1
 mediante USB‑MIDI. No requiere instalar otro firmware ni acceder al almacenamiento
 USB. Probada en Linux con un FM‑1 y con el simulador de H1.
 
+Consulta los [requisitos funcionales del proyecto](docs/SPEC.md).
+
 ## Primera copia
 
 Con Python 3.10+ y [uv](https://docs.astral.sh/uv/), desde este directorio:
