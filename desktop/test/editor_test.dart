@@ -22,6 +22,7 @@ class Fixture extends Session {
       'music': {
         'mode': 'step',
         'loop_ticks': 96,
+        'meter': [4, 4],
         'events': [],
         'bars': 1,
         'step_grid': 0,
@@ -193,8 +194,57 @@ void main() {
         'duration': 48,
         'velocity': 85,
       });
+      final bar = find.byTooltip('Do4 · velocidad 85 · tick 12');
+      await tester.ensureVisible(bar);
+      await tester.pumpAndSettle();
+      await tester.tap(bar);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).last, '99');
+      await tester.tap(find.text('Aplicar'));
+      await tester.pumpAndSettle();
+      expect(session.last?['event'], 7);
+      expect(session.last?['velocity'], 99);
     },
   );
+  testWidgets('STEP page and velocity view survive a revision and undo', (
+    tester,
+  ) async {
+    final session = Fixture();
+    session.info['pasos_activos'] = 32;
+    session.music['steps'] = [
+      <String, dynamic>{
+        'note': 62,
+        'velocity': 73,
+        'layer': 1,
+        'step': 16,
+        'slot': 0,
+      },
+    ];
+    Future<void> draw() async {
+      await tester.pumpWidget(
+        MaterialApp(home: Scaffold(body: Editor(session, (task) => task()))),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await draw();
+    await tester.tap(find.text('Pasos · STEP'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('17–32'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Ver velocidad'));
+    await tester.pumpAndSettle();
+    session.history.add('revision.json');
+    session.index = 1;
+    session.music['steps'][0]['velocity'] = 98;
+    await draw();
+    expect(find.text('98\nC1'), findsOneWidget);
+    session.index = 0;
+    session.music['steps'][0]['velocity'] = 73;
+    await draw();
+    expect(find.text('73\nC1'), findsOneWidget);
+    expect(session.command, isNull);
+  });
   testWidgets(
     'same instrument on two layers: keep the selected layer for SONG and STEP',
     (tester) async {

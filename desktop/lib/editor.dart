@@ -302,7 +302,11 @@ class _EditorState extends State<Editor> {
                   for (int j = 0; j < count; j++)
                     Row(
                       children: [
-                        Text('Parte ${j + 1}'),
+                        ChoiceChip(
+                          label: Text('Parte ${j + 1}'),
+                          selected: section == j + 1,
+                          onSelected: (_) => setState(() => section = j + 1),
+                        ),
                         cell(
                           layer!,
                           j,
@@ -419,6 +423,10 @@ class _EditorState extends State<Editor> {
       strip([
         for (final d in [-12, -1, 1, 12])
           OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              minimumSize: const Size(56, 36),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+            ),
             onPressed: () =>
                 command('edit', ['--layer', '$id', '--transpose=$d']),
             child: Text(d < 0 ? '$d' : '+$d'),
@@ -567,6 +575,7 @@ class _EditorState extends State<Editor> {
         else
           Roll(
             layer: owner,
+            meter: (m['meter'] as List).cast<int>(),
             ticks: m['loop_ticks'],
             ink: ink(owner),
             change: change,
@@ -587,7 +596,7 @@ class _EditorState extends State<Editor> {
         ]),
         if (m['step_grid'] == 2) const Text('A 1/32 el swing no tiene efecto.'),
         StepGrid(
-          key: ValueKey(s.path),
+          key: ObjectKey(s),
           music: m,
           count: count,
           layer: owner,

@@ -25,6 +25,7 @@ String pitchName(int note) {
 class Roll extends StatelessWidget {
   const Roll({
     required this.layer,
+    required this.meter,
     required this.ticks,
     required this.notes,
     required this.ink,
@@ -33,6 +34,7 @@ class Roll extends StatelessWidget {
     super.key,
   });
   final int layer, ticks;
+  final List<int> meter;
   final List<Json> notes;
   final Color ink;
   final ValueChanged<Json> change;
@@ -131,7 +133,14 @@ class Roll extends StatelessWidget {
     final high = math.min(127, pitches.reduce(math.max) + 2);
     final low = math.max(0, pitches.reduce(math.min) - 2);
     final locked = notes.where((n) => n['release'] == null).length;
-    const row = 24.0;
+    final row = math.max(24.0, MediaQuery.textScalerOf(context).scale(16) + 8);
+    final beat = 384 ~/ meter[1];
+    final bar = beat * meter[0];
+    final pianoHeight = row * (high - low + 1);
+    final velocities = <int, List<Json>>{};
+    for (final n in notes) {
+      (velocities[n['tick']] ??= []).add(n);
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -164,12 +173,43 @@ class Roll extends StatelessWidget {
               scrollDirection: Axis.horizontal,
               child: SizedBox(
                 width: width + 64,
-                height: row * (high - low + 1),
+                height: row + pianoHeight + 78,
                 child: Stack(
                   children: [
+                    const Positioned(left: 0, top: 0, child: Text('Compás')),
+                    for (int t = 0; t < ticks; t += beat)
+                      if (t % bar == 0 || unit * beat >= 42)
+                        Positioned(
+                          left: 66 + unit * t,
+                          top: 0,
+                          child: Text(
+                            '${t ~/ bar + 1}.${(t % bar) ~/ beat + 1}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: t % bar == 0
+                                  ? FontWeight.bold
+                                  : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                    const Positioned(
+                      left: 0,
+                      bottom: 22,
+                      child: Text(
+                        'Vel.',
+                        style: TextStyle(fontWeight: FontWeight.bold),
+                      ),
+                    ),
+                    const Positioned(
+                      left: 64,
+                      right: 0,
+                      bottom: 0,
+                      height: 72,
+                      child: ColoredBox(color: Color(0xffedf1ed)),
+                    ),
                     for (int p = low; p <= high; p++)
                       Positioned(
-                        top: row * (high - p),
+                        top: row * (high - p + 1),
                         left: 0,
                         right: 0,
                         height: row - 1,
@@ -205,12 +245,12 @@ class Roll extends StatelessWidget {
                     for (int t = 0; t < ticks; t += 24)
                       Positioned(
                         left: 64 + t * unit,
-                        top: 0,
+                        top: row,
                         bottom: 0,
                         child: IgnorePointer(
                           child: Container(
-                            width: 1,
-                            color: t % 96 == 0
+                            width: t % bar == 0 ? 2 : 1,
+                            color: t % beat == 0
                                 ? Colors.black26
                                 : Colors.black12,
                           ),
@@ -218,7 +258,7 @@ class Roll extends StatelessWidget {
                       ),
                     for (final n in notes)
                       Positioned(
-                        top: row * (high - (n['note'] as int)) + 2,
+                        top: row * (high - (n['note'] as int) + 1) + 2,
                         left: 64 + unit * (n['tick'] as int),
                         width: math.max(
                           5.0,
@@ -242,6 +282,51 @@ class Roll extends StatelessWidget {
                                         edit(context, n['tick'], n['note'], n),
                             ),
                           ),
+                        ),
+                      ),
+                    for (final entry in velocities.entries)
+                      Positioned(
+                        left: 64 + unit * entry.key,
+                        bottom: 0,
+                        width: math.min(18, unit * (ticks - entry.key)),
+                        height: 72,
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            for (final n in entry.value)
+                              Expanded(
+                                child: Tooltip(
+                                  message:
+                                      '${pitchName(n["note"])} · velocidad ${n["velocity"]} · tick ${entry.key}',
+                                  child: Material(
+                                    color: Colors.transparent,
+                                    child: InkWell(
+                                      onTap: editable && n['release'] != null
+                                          ? () => edit(
+                                              context,
+                                              entry.key,
+                                              n['note'],
+                                              n,
+                                            )
+                                          : null,
+                                      child: Align(
+                                        alignment: Alignment.bottomLeft,
+                                        child: Container(
+                                          width: 6,
+                                          height: math.max(
+                                            2.0,
+                                            70.0 * (n['velocity'] as int) / 127,
+                                          ),
+                                          color: n['release'] == null
+                                              ? Colors.deepOrange
+                                              : ink,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
                         ),
                       ),
                   ],
