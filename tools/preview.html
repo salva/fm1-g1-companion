@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FM-1 Companion · Canción</title>
+<style>
+*{box-sizing:border-box}
+body{background:#eeeee9;color:#22241f;font:14px Arial,sans-serif;margin:0;--accent:#fa5a28}
+main{width:min(1100px,94%);margin:auto;padding:20px 0 36px}
+header,.line,.transport,.actions,.brand,.detail{display:flex;align-items:center;gap:12px}
+header,.line{justify-content:space-between}
+header{border-bottom:1px solid #c9cac4;padding-bottom:16px}
+.brand{font-size:18px;letter-spacing:-.7px;font-weight:bold}
+.mark{display:flex;gap:3px;align-items:center;background:#22241f;border-radius:9px;padding:8px;height:34px}
+.mark i{width:3px;height:9px;border-radius:2px;background:#ff7144}
+.mark i:nth-child(2){height:19px}.mark i:nth-child(3){height:14px}
+.mono,small,.tag,.time,.column,.count{font:12px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.tag,small{font-size:11px;letter-spacing:1px;text-transform:uppercase;color:#65675f}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-1.6px;margin:6px 0 0}
+h2{font-size:18px;letter-spacing:-.5px;margin:0}
+.top{margin:26px 0 18px;flex-wrap:wrap}
+button,a{cursor:pointer;color:inherit;font:inherit;border:0;text-decoration:none;background:none;padding:0}
+button:focus-visible,a:focus-visible{outline:3px solid #0066cc;outline-offset:2px}
+.actions{gap:6px;flex-wrap:wrap}
+a{border:1px solid #c6c7bf;border-radius:7px;padding:9px 12px;font-weight:600;font-size:13px}
+a:hover{background:white}
+.transport{background:#232623;border-radius:14px;padding:16px 20px;gap:16px;color:white}
+.transport button{display:grid;place-items:center;flex:none}
+#play{border-radius:50%;width:46px;height:46px;background:var(--accent);color:#171b16}
+#play:hover{background:#ff8259}
+#seek{height:56px;position:relative;flex:1;min-width:50px}
+canvas{width:100%;height:100%;position:absolute;inset:0}
+input{opacity:0;cursor:pointer;width:100%;height:100%;margin:0;position:relative}
+#seek:focus-within{outline:1px solid white}
+.time{font-size:16px}.time span{color:#b4b8af;font-size:12px;display:block;margin-top:3px}
+.stats{display:flex;gap:22px;padding:15px 3px 21px;flex-wrap:wrap;font-weight:600}
+.stats small{margin-left:4px}
+.panel{background:#fcfcf9;border:1px solid #d6d7d0;border-radius:14px;padding:20px;box-shadow:0 2px 3px #2221}
+.matrix{display:grid;column-gap:4px;row-gap:5px;margin-top:13px;position:relative}
+.column{height:26px;font-size:12px;color:#686b64;border-radius:5px}
+.column.current,.column:hover{background:#262923;color:white}
+.track{display:flex;align-items:center;gap:9px;font-weight:bold;font-size:13px;border-radius:6px;padding:0 6px;text-align:left}
+.track[aria-pressed=true]{background:#e8e9e3}
+.track:before{content:"";background:var(--ink);height:22px;width:5px;border-radius:4px}
+.cell{min-width:0;height:50px;border-radius:5px;position:relative;background:#edeee9;overflow:hidden}
+.cell.active{background:color-mix(in srgb,var(--ink) 24%,white)}
+.cell:hover{box-shadow:inset 0 0 0 2px var(--ink)}
+.cell i{position:absolute;background:var(--ink);height:3px;border-radius:2px;min-width:2px}
+#cursor{pointer-events:none;position:absolute;width:2px;top:31px;bottom:0;background:#292d28;z-index:2}
+.detail{padding-top:17px;margin-top:18px;border-top:1px solid #dedfd9;flex-wrap:wrap;gap:16px}
+#instrument{margin-right:auto;min-width:110px}
+#instrument strong{display:block;font-size:17px;margin-top:5px}
+.dial{text-align:center}.dial b{display:block;margin:0 auto 6px;position:relative;width:32px;height:32px;border-radius:50%;background:#272925;border:2px solid #ddd}
+.dial b:after{content:"";position:absolute;background:white;left:13px;top:2px;height:9px;width:2px}
+.dial small{font-size:10px;letter-spacing:0}
+footer{margin-top:15px;line-height:1.55;color:#60645b;font-size:12px}
+#error{color:#b13814}
+@media(max-width:680px){
+main{padding-top:12px}.panel{padding:12px}.matrix{column-gap:2px}.track{font-size:11px;gap:4px;padding:0 2px}
+.stats{gap:12px;font-size:13px}.cell{height:43px}.transport{gap:10px;padding:12px}
+.detail{gap:10px}.brand{font-size:16px}.tag{font-size:10px}.column{font-size:10px}
+.top{margin:18px 0 14px}#instrument{min-width:90px}#instrument strong{font-size:14px}
+}
+</style>
+<main>
+<header><div class="brand"><div class="mark"><i></i><i></i><i></i><i></i></div> FM-1 Companion</div><span class="tag">Proyecto local</span></header>
+<div class="line top"><div><small>Motor H1 · 44,1 kHz / 24 bits</small><h1>Mi canción</h1></div>
+<div class="actions"><a href="cancion.mid" download>↓ MIDI</a><a href="cancion.wav" download>↓ WAV</a><a href="proyecto.json" download>↓ Proyecto</a></div></div>
+<audio id="audio" preload="auto" src="cancion.wav"></audio>
+<div class="transport">
+<button id="restart" aria-label="Volver al inicio"><svg width="20" height="20" viewBox="0 0 20 20" fill="currentColor"><path d="M3 3h2v14H3zM16 3 6 10l10 7z"/></svg></button>
+<button id="play" aria-label="Reproducir"><svg width="22" height="22" viewBox="0 0 22 22" fill="currentColor"><path id="icon" d="M6 3 19 11 6 19z"/></svg></button>
+<div id="seek"><canvas id="wave"></canvas><input id="position" type="range" min="0" step="0.01" value="0" aria-label="Posición de reproducción"></div>
+<div class="time"><b id="clock">0:00</b><span id="duration"></span></div>
+</div>
+<div id="error" role="alert"></div>
+<div class="stats" id="stats"></div>
+<section class="panel">
+<div class="line"><h2>Arreglo</h2><span class="count" id="part"></span></div>
+<div id="matrix" class="matrix"></div>
+<div class="detail" id="detail"></div>
+</section>
+<footer>Selecciona una parte para saltar a ella o un instrumento para ver sus controles. Esta vista reproduce una copia local de la mezcla.</footer>
+</main>
+<script>
+const data=__DATA__;
+const $=id=>document.getElementById(id);
+const audio=$('audio'), info=data.info, lengthSec=info.duracion_segundos;
+const parts=info.SONG.capas_por_parte.length, ticks=data.ticks/parts;
+const colors=['#047d71','#7250c1','#ca4e18','#3273bc','#a6730b','#b44477'];
+const fmt=t=>Math.floor(t/60)+':'+String(Math.floor(t%60)).padStart(2,'0');
+$('position').max=lengthSec;
+$('duration').textContent=fmt(lengthSec);
+function add(parent,tag,text='',cls=''){
+ const el=document.createElement(tag);el.className=cls;el.textContent=text;parent.append(el);return el;
+}
+for(const [v,k] of [[info.bpm,'BPM'],[info.compas,'Compás'],[info.modo,'Modo'],[data.tracks.length,'Pistas'],[data.tracks.reduce((a,t)=>a+t.notes.length,0),'Notas']]){
+ add(add($('stats'),'div',v),'small',k);
+}
+const matrix=$('matrix'), headers=[], labels=[];
+matrix.style.gridTemplateColumns=`clamp(84px,18vw,146px) repeat(${parts},minmax(0,1fr))`;
+add(matrix,'small','Pistas');
+function jump(p){audio.currentTime=p*lengthSec/parts;update()}
+for(let p=0;p<parts;p++){
+ const b=add(matrix,'button',String(p+1).padStart(2,'0'),'column');
+ b.title=`Parte ${p+1} · ${fmt(p*lengthSec/parts)}`; b.onclick=()=>jump(p);headers.push(b);
+}
+function select(i,layer,track){
+ labels.forEach((b,j)=>b.setAttribute('aria-pressed',j===i));
+ const detail=$('detail');detail.replaceChildren();
+ const title=add(detail,'div');title.id='instrument';
+ add(title,'small',track.name+' · '+track.notes.length+' notas');
+ add(title,'strong',layer?.instrument||'Instrumento actual');
+ if(!layer)return;
+ [...layer.knobs,100-layer.attenuation].forEach((value,k)=>{
+   const dial=add(detail,'div','','dial');
+   add(dial,'b').style.transform=`rotate(${value*2.7-135}deg)`;
+   add(dial,'small',`${k===4?'VOL':'K'+(k+1)} ${value}`);
+ });
+}
+data.tracks.forEach((track,i)=>{
+ const layer=data.layers.find(l=>track.name==='Capa '+l.id);
+ const ink=colors[i%colors.length];
+ const label=add(matrix,'button',layer?.instrument||track.name,'track');
+ label.style.setProperty('--ink',ink);labels.push(label);
+ label.onclick=()=>select(i,layer,track);
+ const pitches=track.notes.map(n=>n[2]),low=Math.min(...pitches),span=Math.max(...pitches)-low;
+ for(let p=0;p<parts;p++){
+   const notes=track.notes.filter(n=>n[0]>=p*ticks&&n[0]<(p+1)*ticks);
+   const b=add(matrix,'button','',notes.length?'cell active':'cell');
+   b.style.setProperty('--ink',ink);
+   b.title=`${label.textContent} · Parte ${p+1} · ${notes.length} notas`;
+   b.setAttribute('aria-label',b.title);b.onclick=()=>{label.click();jump(p)};
+   for(const [a,end,n] of notes){
+     const bar=add(b,'i');bar.style.left=(a/ticks-p)*100+'%';bar.style.width=(end-a)/ticks*100+'%';
+     bar.style.top=(span?80-(n-low)*65/span:48)+'%';
+   }
+ }
+});
+labels[0]?.click();
+const cursor=add(matrix,'div');cursor.id='cursor';
+const canvas=$('wave'),ctx=canvas.getContext('2d'),peak=Math.max(1,...data.peaks);
+function update(){
+ const t=audio.currentTime,ratio=t/lengthSec,p=Math.min(parts-1,Math.floor(ratio*parts));
+ $('position').value=t;$('clock').textContent=fmt(t);
+ $('part').textContent=`Parte ${p+1} / ${parts}`;
+ headers.forEach((b,i)=>b.classList.toggle('current',i===p));
+ const x=headers[0].offsetLeft;cursor.style.left=x+(matrix.clientWidth-x-1)*ratio+'px';
+ const w=canvas.width,h=canvas.height;ctx.clearRect(0,0,w,h);
+ const count=Math.floor(w/6);
+ for(let i=0;i<count;i++){
+   const v=Math.max(3,Math.sqrt(data.peaks[Math.floor(i/count*data.peaks.length)]/peak)*h*.95);
+   ctx.fillStyle=i/count<ratio?'#ff774a':'#d0d5c9';ctx.fillRect(i*6,(h-v)/2,4,v);
+ }
+}
+new ResizeObserver(()=>{canvas.width=canvas.clientWidth*2;canvas.height=canvas.clientHeight*2;update()}).observe($('seek'));
+$('position').oninput=e=>{audio.currentTime=+e.target.value;update()};
+$('restart').onclick=()=>jump(0);
+$('play').onclick=async()=>{if(!audio.paused)return audio.pause();try{await audio.play()}catch{$('error').textContent='No se pudo reproducir aquí. Abre el WAV descargado.'}};
+audio.onplay=audio.onpause=()=>{
+ $('icon').setAttribute('d',audio.paused?'M6 3 19 11 6 19z':'M5 4h4v14H5zM13 4h4v14h-4z');
+ $('play').setAttribute('aria-label',audio.paused?'Reproducir':'Pausar');
+};
+audio.ontimeupdate=update;update();
+</script>
+</html>

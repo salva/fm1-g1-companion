@@ -59,6 +59,19 @@ poner su primer control en 70. Los controles se numeran del 1 al 4.
 "$fm" play backups/mezcla.json
 ```
 
+### Ver y escuchar la canción en el navegador
+
+Con el binario compilado y `uv`, genera una vista local en una carpeta nueva:
+
+```sh
+uv run python tools/preview.py backups/toma.json backups/vista
+```
+
+Abre `backups/vista/index.html`. Pulsa ▶ para escuchar la mezcla, selecciona
+una columna para saltar a otra parte o una pista para consultar sus controles.
+La carpeta incluye el proyecto y sus exportaciones MIDI y WAV. La vista es
+de consulta y funciona sin servidor. Genera otra carpeta tras editar.
+
 ### Editar el secuenciador STEP
 
 `sequence` configura el patrón. `step` activa STEP y coloca, sustituye o
