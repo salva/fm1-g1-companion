@@ -1,5 +1,7 @@
 # G1 0.1.0 para FM‑1
 
+Diseño para una versión futura: [G1FS, biblioteca y autoguardado con reparto del desgaste](../../docs/G1FS.md).
+
 Variante local de H1 0.4.0, identificada como `G1 FM-1` en USB. Conserva el
 motor de sonido, el mapa de almacenamiento y la petición de bucle de H1.
 El prefijo de paquete `471` se usa localmente. La extensión de copia es de
