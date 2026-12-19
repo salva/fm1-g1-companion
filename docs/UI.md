@@ -95,7 +95,8 @@ de recientes. No lanzar un asistente USB al inicio.
    Sin capacidad de flash: ayuda «Primera copia» con la secuencia completa
    UC46; si H1 lo confirma, ruta separada «Guardar bucle parcial (.syx)».
    Ficha de bucle con notas, validación, preescucha genérica y MIDI parcial
-   cuando disponibles. Nunca sustituir una descarga completa automáticamente.
+   cuando disponibles. CRC fallido: «Material sin validar», guardar aparte
+   sin habilitar escucha ni exportación. Nunca degradar la descarga.
 3. **Progreso**. Una tarea identificada por equipo y destino, accesible desde
    el pie. `Reservando → Leyendo 640/1024 KiB → Validando → Guardando ZIP →
    Reabriendo → Convirtiendo → Guardando proyecto`. El 100 % leído no es éxito.
@@ -132,7 +133,16 @@ de recientes. No lanzar un asistente USB al inicio.
   Ocultar datos binarios en resúmenes; «Detalles técnicos» da versión, offsets
   y secuencias. Sin referencia inicial, verificar después distingue integridad
   local de origen. Importación múltiple: vista previa, colisiones y duplicados,
-  cola con estados por fila, cancelar pendientes y reintentar fallidas.
+  cola con estados por fila, cancelar actual antes de publicar y pendientes,
+  conservar confirmados, señalar lote parcial y reintentar fallidas.
+* Ficha musical: vigente, vacía confirmada, parcial, incompatible o
+  indeterminada. Listar lo recuperable y ausente, sin inferir «vacía» por
+  error de lectura. Paquete: `cancion.mid` y `cancion.wav` del arreglo en
+  modo activo frente a `loop.mid` y `loop.syx` del bucle bruto.
+* Dos tomas → **Comparar imágenes** relee y coteja binarios, no ZIP. Mostrar
+  «Idénticas» o «Discrepancia · estabilidad pendiente» y conservar ambas.
+  En Primera copia pedir dos lecturas independientes y repetir cotejo con
+  archivo reabierto en segundo soporte antes de indicar preservación completa.
 * Revisiones como árbol con padre, instante, acción, activa y guardadas con
   nombre. Abrir una rama no destruye otras. Retirar vínculo tiene Deshacer;
   ningún comando de borrado físico. Reindexar informa recuperados, faltantes
@@ -169,7 +179,9 @@ origen. Si se bifurca, Rehacer ofrece las ramas disponibles.
 ### A · Arreglo — UC18, UC21–22, UC28–30
 
 * **SONG** es un interruptor independiente. Apagado: conservar matriz en
-  consulta, mostrar «Una vuelta · manda Silencio» y acción Activar SONG.
+  consulta, mostrar «Una vuelta · Solo > Silencio» y acción Activar SONG.
+  Regla completa: Solo > SONG > Silencio. Cada canal etiqueta M o la
+  pertenencia anulada «Guardado · sin efecto por …» cuando corresponda.
   Sin partes, al activar crear una con todas las capas disponibles.
 * Cabecera de columna selecciona la parte; control aparte «Escuchar desde
   aquí» mueve transporte. Cabecera de fila selecciona capa. Una celda es un
@@ -195,6 +207,11 @@ está vacío. Patrón inactivo en consulta con «Activar para editar». Mostrar
 «Cambiarás todas las vueltas», tempo, swing y compás. Nunca deducir modo
 de la pestaña. Transponer indica modo, capa, número de notas y ocultas
 antes de aplicar; falla el conjunto si una sale del rango.
+
+Editar BPM (40–240) en transporte y swing (0–100) en la barra de patrón.
+Swing no recoloca notas LOOP grabadas. En Pasos, selectores 1/8, 1/16,
+1/32 y 1, 2, 4, 8, 16, 32, 64 o 128 compases. Inspector de posición:
+«Instrumento actual» o capa numerada habilitada, nota 0–127 y velocidad 1–127.
 
 * **LOOP**: teclado vertical (Do4 = MIDI 60), regla compás/tiempo/tick
   adaptada al compás, 96 ticks por negra, zoom ± y Ajustar. Carril de velocidad
@@ -278,7 +295,10 @@ y destino privado primero. Primera copia sólo guía externa. **Escucha**
 abre T, partes como lista, detalle de capas, ajustes en consulta y hoja E
 con JSON/MIDI/WAV → selector nativo. Minirreproductor al navegar. Atrás
 vuelve un nivel sin perder tarea; volver de suspensión muestra verificación
-y tareas interrumpidas; pérdida de foco de audio pausa, reanuda el usuario.
+y tareas interrumpidas. Bloqueo, suspensión o permiso USB revocado invalidan
+la sesión en curso; aplicar UC06–07, recuperar documento, pedir permiso y
+elección de puerto de nuevo. Pérdida de foco, llamada o cambio de salida
+pausan audio; sólo reanudar por acción del usuario.
 Tablet permite lista y detalle contiguos. Sin editor avanzado, lotes,
 comparación dual ni restauración. Sin documento, Escucha enlaza a Biblioteca.
 
