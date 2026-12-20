@@ -66,13 +66,37 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
 
 ## Orden vigente · estudio y conservación
 
-Avance Linux: `27d4435` y `92d0162` incorporan las cuatro herramientas,
-inspector, K1–4, regla y velocidad, y conservan la página STEP al deshacer.
-Se comprobó la matriz real 5×10 a 1280×720. Pendientes las pruebas completas
-de accesibilidad y músico. U2 ya separa descarga, verificación, conversión y
-reapertura en Flutter; se ensayan fallos de cada fase con un sustituto de
-la CLI. Siguen pendientes los eventos tipados del proceso, arbitraje,
-recuperación duradera y pruebas de interrupción física.
+### Evidencia local · 2026-12-20 · hasta `68d6cd2`
+
+* **U1**: estudio Linux integrado. En la aplicación compilada a 1280×720
+  con el tema 5×10, editar, deshacer, bifurcar y deshacer produjo los índices
+  0→1→0→2→0. Recorrer las cuatro vistas conservó ese árbol. Pendientes
+  accesibilidad con ayudas reales y recorrido con músicos.
+* **U2**: [captura JSONL, arbitraje y recuperación](TRANSFER.md), más
+  inspección `.syx`. Ensayos de desconexión y ACK perdido con transporte
+  simulado; procesos y publicación en disco reales. Falta repetir con la
+  placa, permisos reales y autoguardado después de desconectar.
+* **U3**: [tomas y migración](CATALOG.md), verificación por huella y
+  revisiones con ramas. Probados escritores concurrentes, pérdida del índice
+  y límites de escritura. Las dos imágenes G1 dieron cero bytes distintos.
+  Falta verificar otro soporte físico y cortes de alimentación.
+* **U4**: [escucha y A/B](TRANSPORT.md), edición y entregas. SIGINT durante
+  la escritura del WAV dejó el directorio de prueba vacío. El [banco C](FIDELITY.md)
+  confirmó los 1 764 000 cuadros del tema y el lector MIDI independiente
+  contó 329 ataques originales y 337 editados. Corregido Solo en capas que
+  H1 descarta. El reloj no mide la latencia de salida física.
+* **U5 parcial**: [ABI y cliente móvil offline](ABI.md), 100 ciclos en Linux.
+  `h1_init` solo deja estado residual; escritorio aísla cada render. Pendientes
+  audio reiniciable y USB en móvil, Android/iOS y Windows/macOS.
+* **U6**: [simulación en RAM](SIMULATION.md) de datos de usuario y de canción.
+  En el ZIP G1, el proyecto original no cambió bytes y pasar de 120 a 125 BPM
+  cambió nueve en el sector `0xFC000`. UC44–45 siguen reservados.
+
+Validación Linux: `cargo test --locked` (22), `cargo test --release --features
+midir --locked` (29), `python -m unittest discover -s tests` (5), Flutter
+[escritorio](../desktop/README.md) (39 con referencia) y móvil (6 con FFI).
+Ambos paquetes Linux release contienen, respectivamente, la CLI y la biblioteca
+compiladas por Cargo, cotejadas por SHA-256.
 
 Las etapas P0–P7 de abajo son criterios técnicos, no la cola de trabajo.
 Estas entregas U siguen la [revisión independiente](STUDIO-REVIEW.md) y
