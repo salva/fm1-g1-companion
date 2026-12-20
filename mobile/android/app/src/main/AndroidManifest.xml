@@ -5,6 +5,7 @@
         android:label="FM-1 Companion"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
+        <service android:name=".RenderService" android:exported="false" android:process=":render" />
         <activity
             android:name=".MainActivity"
             android:exported="true"

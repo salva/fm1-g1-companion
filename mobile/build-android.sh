@@ -22,10 +22,13 @@ export CARGO_TARGET_DIR="$PWD/target"
 cargo build --locked --release --lib --target "$target"
 lib=libfm1_h1.so
 install -Dm755 "target/$target/release/$lib" "mobile/android/app/src/main/jniLibs/$abi/$lib"
+"$cc" -shared -fPIC -O2 -Wl,-z,defs,-z,max-page-size=16384 native/android.c \
+    -L"target/$target/release" -lfm1_h1 \
+    -o "mobile/android/app/src/main/jniLibs/$abi/libfm1_render.so"
 
 cd mobile
 # --target-platform alone still includes libdartjni.so for other ABIs.
 flutter build apk --release --target-platform "$platform" --split-per-abi
 apk=build/app/outputs/flutter-apk/app-$abi-release.apk
-unzip -tq "$apk" "lib/$abi/$lib" "lib/$abi/libflutter.so" "lib/$abi/libapp.so" "lib/$abi/libdartjni.so"
+unzip -tq "$apk" "lib/$abi/$lib" "lib/$abi/libfm1_render.so" "lib/$abi/libflutter.so" "lib/$abi/libapp.so" "lib/$abi/libdartjni.so"
 [[ $(unzip -Z1 "$apk" | awk -F/ '$1=="lib" {print $2}' | sort -u) == "$abi" ]]

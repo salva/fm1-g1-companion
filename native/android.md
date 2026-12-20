@@ -1,0 +1,44 @@
+# H1 en Android · R2
+
+`bash mobile/build-android.sh x86_64` (o `arm64-v8a`) empaqueta el adaptador
+JNI y `libfm1_h1.so` de la misma compilación. Crear una instancia de
+`RenderBridge(activity, flutterEngine.dartExecutor.binaryMessenger)` al
+configurar el motor y llamar a `dispose()` al desconectarlo.
+
+```dart
+final renderer = H1Render();
+final wav = await renderer.prepare(library.root, song.project);
+// Pasar el mismo File a escucha y entrega. No moverlo ni borrarlo.
+```
+
+En suspensión o al cambiar de revisión llamar a `renderer.cancel()` y esperar
+la resolución de la preparación anterior antes de volver a preparar. El
+cancelado devuelve `PlatformException(code: 'cancelled')`. Al cerrar, llamar
+a `renderer.dispose()`. Canal `fm1/render`; sólo Android.
+
+`filesDir/fm1/render-v1/request-*` contiene el proyecto y parciales. Sólo
+viajan por Binder el identificador de directorio y el nombre del resultado.
+El proceso privado comprueba el proyecto y verifica formato, cuadros, tamaño
+RIFF y SHA-256 aun en aciertos de caché. La clave incluye versión de render,
+MASTER, revisión H1, arquitectura y bytes del proyecto. El sello se publica
+al final. Una pareja incompleta se regenera. No hay desalojo automático;
+limpiar sólo sin consumidores activos y con el servicio detenido.
+
+El hilo principal del servicio recibe cancelación durante `wav_until` y
+fuerza la salida a los 500 ms si sigue vivo. Límites: 15 s para conectar,
+15 minutos de trabajo, 5 s esperando desconexión tras respuesta. La respuesta
+provoca `unbindService`; el servicio termina su proceso y el puente espera
+su muerte. En AVD comprobar con dos proyectos A→B→A, cancelación intermedia
+y suspensión que desaparece `:render` entre solicitudes y sigue viva la UI.
+
+Pruebas Linux con un proyecto sintético válido de varios segundos:
+
+```sh
+cargo test --locked --lib mobile_render
+cargo rustc --locked --lib -- --cfg test
+python3 native/android-smoke.py target/debug/libfm1_h1.so proyecto.json
+```
+
+El último ensayo usa Python ≥3.11 y un proceso nuevo por petición. Comprueba
+cancelación durante la escritura, creación, reutilización y reparación tras
+corromper PCM. No habilita la capacidad móvil en otros sistemas.
