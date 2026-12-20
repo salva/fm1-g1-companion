@@ -26,7 +26,19 @@ Uint8List _read(File file, [int limit = _limit]) {
   _check(
     _type(file.path) == FileSystemEntityType.file && file.lengthSync() <= limit,
   );
-  return file.readAsBytesSync();
+  final bytes = file.readAsBytesSync();
+  _check(bytes.length <= limit);
+  return bytes;
+}
+
+// Synchronous counterpart of Library.fingerprint inside the writer lock.
+String _fingerprint(File take) {
+  final first = _hash(_read(take));
+  if (!take.path.endsWith('.bin')) return first;
+  final metadata = File('${take.path.substring(0, take.path.length - 4)}.json');
+  if (_type(metadata.path) == FileSystemEntityType.notFound) return first;
+  final second = _hash(_read(metadata, 65536));
+  return _hash(utf8.encode('BIN+JSON:$first:$second'));
 }
 
 void _write(File file, Uint8List bytes) {
@@ -143,7 +155,7 @@ class _Store {
   T locked<T>(T Function() body) => _directory(sessions, () {
     _check(
       _type(take.parent.path) == FileSystemEntityType.directory &&
-          _hash(_read(take)) == takeHash,
+          _fingerprint(take) == takeHash,
     );
     return _directory(dir, body);
   }, lock: true);
@@ -331,7 +343,10 @@ class _Store {
         if (reachable.add(child)) queue.add(child);
       }
     }
-    tree.damaged |= damaged || reachable.length != nodes.length;
+    tree.damaged |=
+        damaged ||
+        reachable.length != nodes.length ||
+        (tree.generation > 0 && stamps.contains(null));
     nodes.removeWhere((id, _) => !reachable.contains(id));
     return tree;
   });
@@ -420,6 +435,17 @@ class History {
   int get index => _tree.ids.indexOf(_tree.cursor);
   int get generation => _tree.generation;
   String get label => _tree.title(_tree.cursor);
+  String? get recoveryWarning {
+    if (_tree.damaged) {
+      return 'Historial incompleto. Se recuperó la revisión r${index + 1}. '
+          'Comprueba los cambios antes de continuar.';
+    }
+    if (_tree.nodes.length > _tree.ids.length) {
+      return 'Hay revisiones sin confirmar. Puedes recuperarlas en Historial.';
+    }
+    return null;
+  }
+
   String? get _parent => _tree.nodes[_tree.cursor]!.parent;
   bool get canUndo => _parent != null;
   bool get canRedo => _tree.child != null;

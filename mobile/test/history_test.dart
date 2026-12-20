@@ -4,8 +4,12 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fm1_mobile/abi.dart';
 import 'package:fm1_mobile/history.dart';
+import 'package:fm1_mobile/library.dart';
 import 'package:material_ui/material_ui.dart';
+
+class _UnusedAbi extends Fake implements Abi {}
 
 Uint8List project(int tempo) => utf8.encode('{"tempo":$tempo}');
 
@@ -25,6 +29,7 @@ void main() {
   test('ramas, rehacer preferido y dos importaciones idénticas', () async {
     final h = await open();
     expect(h.index, 0);
+    expect(h.recoveryWarning, isNull);
     expect(h.canUndo || h.canRedo, isFalse);
     final initial = h.file;
     await h.commit(project(91), 'Uno');
@@ -35,6 +40,7 @@ void main() {
     expect(h.canRedo, isFalse);
     await h.undo();
     final restored = await open();
+    expect(restored.recoveryWarning, isNull);
     expect(restored.file.path, initial.path);
     expect(restored.generation, 4);
     await restored.redo();
@@ -91,6 +97,50 @@ void main() {
     expect(h.generation, 0);
   });
 
+  test(
+    'BIN + JSON: valida la huella de Library al abrir y al escribir',
+    () async {
+      final lib = Library(root, _UnusedAbi());
+      final metadata = File('${take.parent.path}/data.json');
+      metadata.writeAsStringSync('{"version":1}');
+      await expectLater(open(), throwsFormatException); // BIN-only digest
+      hash = await lib.fingerprint(take);
+      final h = await open();
+      await h.commit(project(91), 'Uno');
+      final restored = await open();
+      expect(restored.label, 'Uno');
+      metadata.writeAsStringSync('{"version":2}');
+      await expectLater(restored.undo(), throwsFormatException);
+      await expectLater(open(), throwsFormatException);
+      metadata.deleteSync();
+      await expectLater(
+        restored.commit(project(92), 'Dos'),
+        throwsFormatException,
+      );
+      await expectLater(open(), throwsFormatException);
+      expect(restored.generation, 1);
+      metadata.writeAsStringSync('{"version":1}');
+      await restored.undo();
+      expect((await open()).index, 0);
+    },
+  );
+
+  test('no acepta metadatos enlazados ni mayores de 64 KiB', () async {
+    final metadata = File('${take.parent.path}/data.json');
+    final target = File('${root.path}/other.json')..writeAsStringSync('{}');
+    metadata.writeAsStringSync('{}');
+    hash = await Library(root, _UnusedAbi()).fingerprint(take);
+    metadata.deleteSync();
+    final link = Link(metadata.path)..createSync(target.path);
+    await expectLater(open(), throwsFormatException);
+    link.deleteSync();
+    metadata.writeAsBytesSync(Uint8List(65537));
+    final second = sha256.convert(metadata.readAsBytesSync());
+    final first = sha256.convert(take.readAsBytesSync());
+    hash = sha256.convert(utf8.encode('BIN+JSON:$first:$second')).toString();
+    await expectLater(open(), throwsFormatException);
+  });
+
   test('no sigue enlaces al exterior', () async {
     final outside = Directory('${root.path}/outside')..createSync();
     Link('${root.path}/sessions').createSync(outside.path);
@@ -105,6 +155,7 @@ void main() {
     h.file.writeAsStringSync('{}');
     final recovered = await open();
     expect(recovered.label, 'Uno');
+    expect(recovered.recoveryWarning, contains('r2'));
     expect(recovered.canRedo, isFalse);
     await recovered.commit(project(93), 'Tres');
     expect((await open()).label, 'Tres');
@@ -131,10 +182,13 @@ void main() {
     await h.commit(project(92), 'Dos');
     final path = h.file.parent.parent.path;
     File('$path/manifest-0.json').writeAsStringSync('{');
-    expect((await open()).label, 'Uno');
+    final previous = await open();
+    expect(previous.label, 'Uno');
+    expect(previous.recoveryWarning, contains('r2'));
     File('$path/manifest-1.json').deleteSync();
     final restored = await open();
     expect(restored.index, 0);
+    expect(restored.recoveryWarning, contains('r1'));
     expect(restored.canRedo, isFalse);
   });
 
