@@ -680,11 +680,13 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     final tag = 'Toma ${take(file)} · $revision';
     final drafts = tree == null ? null : Directory('${tree.file.path}.drafts');
     final controls = <Widget>[
-      if (drafts != null && DraftStore.hasDrafts(drafts))
+      if (tool == 0 && drafts != null && DraftStore.hasDrafts(drafts))
         const Text(
           'Borrador sin confirmar. Vuelve al mismo ajuste para recuperarlo o descartarlo.',
         ),
-      if (inline) TransportBar(transport, enabled: !locked),
+      inline
+          ? TransportBar(transport, enabled: !locked)
+          : const SizedBox.shrink(),
       if (tool == 0) ...[
         Plate(d, title, tag),
         const SizedBox(height: 12),

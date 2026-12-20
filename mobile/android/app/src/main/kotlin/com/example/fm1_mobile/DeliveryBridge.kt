@@ -101,7 +101,9 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
         job.picking = true
         val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
             addCategory(Intent.CATEGORY_OPENABLE)
-            type = job.format.mime
+            // DocumentsUI API 35 appends .rtx to audio/midi. Keep the
+            // requested .mid extension on disk; sharing still uses audio/midi.
+            type = if (job.format == DeliveryFormat.MIDI) "application/octet-stream" else job.format.mime
             putExtra(Intent.EXTRA_TITLE, job.format.filename)
         }
         try {
