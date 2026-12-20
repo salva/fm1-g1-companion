@@ -86,8 +86,12 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
   contó 329 ataques originales y 337 editados. Corregido Solo en capas que
   H1 descarta. El reloj no mide la latencia de salida física.
 * **U5 parcial**: [ABI y cliente móvil offline](ABI.md), 100 ciclos en Linux.
-  `h1_init` solo deja estado residual; escritorio aísla cada render. Pendientes
-  audio reiniciable y USB en móvil, Android/iOS y Windows/macOS.
+  `h1_init` solo deja estado residual; escritorio aísla cada render.
+  En [Android 15 x86_64](ANDROID.md) (`7ea29e7`), el emulador con KVM
+  permitió importar un BIN sintético, recuperar la sesión tras cierre forzado,
+  exportar MIDI y JSON idénticos a Linux y reimportar el JSON. APK ARM64
+  compilado. Pendientes teléfono físico, audio reiniciable y USB en móvil,
+  iOS y Windows/macOS.
 * **U6**: [simulación en RAM](SIMULATION.md) de datos de usuario y de canción.
   En el ZIP G1, el proyecto original no cambió bytes y pasar de 120 a 125 BPM
   cambió nueve en el sector `0xFC000`. UC44–45 siguen reservados.

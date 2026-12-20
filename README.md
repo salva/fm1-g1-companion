@@ -6,7 +6,8 @@ Herramientas locales para preservar y reproducir música del M‑VAVE FM‑1 con
   biblioteca de tomas, edición por capas, arreglo SONG, STEP, historial
   con ramas, escucha A/B, simulación offline y exportación MIDI y WAV.
 * **[Prototipo móvil](docs/ABI.md)** (Flutter + FFI): importación, consulta y
-  exportación offline sin subprocesos. Ensayado en Linux, pendiente en teléfono.
+  exportación offline sin subprocesos. Probado en Linux y en el
+  [emulador Android 15](docs/ANDROID.md), pendiente en teléfono físico.
 * **`fm1-h1` (Rust + C):** identifica H1/G1, descarga la flash de G1 por
   USB‑MIDI y extrae canciones de imágenes locales con el motor de H1.
 * **`fm1` (Python):** descarga el bucle activo por USB‑MIDI y permite
