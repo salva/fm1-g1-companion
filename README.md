@@ -3,7 +3,10 @@
 Herramientas locales para preservar y reproducir música del M‑VAVE FM‑1 con H1:
 
 * **[FM-1 Companion para Linux](desktop/README.md)** (Flutter): descarga,
-  edición por capas, arreglo SONG, STEP, escucha y exportación MIDI y WAV.
+  biblioteca de tomas, edición por capas, arreglo SONG, STEP, historial
+  con ramas, escucha A/B, simulación offline y exportación MIDI y WAV.
+* **[Prototipo móvil](docs/ABI.md)** (Flutter + FFI): importación, consulta y
+  exportación offline sin subprocesos. Ensayado en Linux, pendiente en teléfono.
 * **`fm1-h1` (Rust + C):** identifica H1/G1, descarga la flash de G1 por
   USB‑MIDI y extrae canciones de imágenes locales con el motor de H1.
 * **`fm1` (Python):** descarga el bucle activo por USB‑MIDI y permite
@@ -14,6 +17,10 @@ Documentación: [requisitos](docs/SPEC.md) · [arquitectura](docs/ARCHITECTURE.m
 
 Diseño del estudio: [casos de uso](docs/USE-CASES.md) · [interfaz](docs/UI.md) ·
 [maqueta HTML local](docs/studio.html) (ilustrativa, sin sonido).
+
+Guías: [descargas y recuperación](docs/TRANSFER.md) · [biblioteca](docs/CATALOG.md)
+· [transporte](docs/TRANSPORT.md) · [fidelidad](docs/FIDELITY.md) ·
+[simulación de datos o sólo canción](docs/SIMULATION.md).
 
 ## Compilar el Companion
 

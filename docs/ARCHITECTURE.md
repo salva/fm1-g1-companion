@@ -3,7 +3,7 @@
 Diseño objetivo para los [requisitos](SPEC.md). El [README](../README.md)
 describe la CLI Python de captura y la CLI Rust de importación, extracción
 y audio. G1 implementa lectura por MIDI. Existe [Flutter Linux](../desktop/README.md)
-con procesos locales; móvil y ABI compartida siguen pendientes. Los
+con procesos locales y un [prototipo móvil FFI](ABI.md) probado en Linux. Los
 [casos de uso](USE-CASES.md) definen el comportamiento y el [estudio](UI.md)
 su presentación. El orden de entregas está en [PLAN](PLAN.md).
 
@@ -33,7 +33,7 @@ Las aplicaciones funcionan sin red ni servidor local.
 ## Límites y dependencias
 
 ```text
-CLI Rust       Flutter Linux → CLI local     Futuro móvil → ABI C
+CLI Rust       Flutter Linux → CLI local     Flutter móvil → ABI C
     │                       ↓                     ↓
     └───────────────────────┴─────────────────────┘
         ↓
@@ -51,7 +51,8 @@ ambiguo, ocupado, incompatible, copia incompleta, escritura indeterminada).
 La cancelación es cooperativa. Solo una operación por dispositivo; una
 desconexión invalida los puertos y la sesión. No reconectar por nombre.
 
-La futura frontera C ofrece identificadores de trabajo, consulta de eventos,
+La [ABI v1](ABI.md) ofrece trabajos offline con consulta de estado y cierre.
+La frontera completa prevé identificadores de trabajo, consulta de eventos,
 cancelación y liberación explícita. Negociar versión antes de abrir un trabajo.
 Copiar entradas prestadas antes de devolver el control; liberar salidas en
 la biblioteca que las creó. No cruzar excepciones ni exponer referencias
@@ -99,8 +100,8 @@ no confirma recepción del FM‑1. Descartar callbacks de aperturas anteriores.
   de cancelar; consumir fin y limpiar temporales aunque el resultado ya no
   pueda mostrarse. Las entregas en curso conservan la revisión original.
 * **Puente Linux**: hoy se invoca `fm1-h1` empaquetado con argumentos
-  separados y estado de salida; `editor-info` es JSON y la captura todavía
-  analiza texto. Migrar a eventos JSON por línea con `v`, `job`, `seq`,
+  separados y estado de salida; `editor-info` es JSON y la [captura](TRANSFER.md)
+  usa eventos JSON por línea con `v`, `job`, `seq`,
   `kind` (`stage`, `progress`, `artifact`, `done`, `error`, `cancelled`)
   y carga acotada. Un terminal por tarea; falta de terminal, versión nueva
   o salida discordante exige reconciliar destinos, nunca reintentar a ciegas.
@@ -127,14 +128,23 @@ no confirma recepción del FM‑1. Descartar callbacks de aperturas anteriores.
   archivos. En otro caso adquirirlo e invalidar arranques tardíos antes de
   reconciliar por huella y evidencia de publicación. Ante destino ajeno o
   atribución incierta no borrar, no declarar éxito ni reintentar solo.
-* **Audio**: hoy una exportación WAV en proceso limpio y `aplay`. El nuevo
-  transporte separará render y salida con reloj en cuadros realmente
-  reproducidos. Buscar en PCM completo conserva las colas anteriores al
+* **Audio**: WAV en proceso limpio y PCM de 24 bits a `aplay`. El
+  [transporte](TRANSPORT.md) separa render y salida con reloj estimado
+  acotado por los cuadros entregados, sin medir latencia física.
+  Buscar en PCM completo conserva las colas anteriores al
   salto; repetir intervalo no cambia el modelo. Clave de caché por contenido
   de revisión, motor, MASTER, tasa y política de final. Nunca reutilizar
   audio parcial o de otra revisión. Limpiar caché privada al cerrar o recuperar.
 
 ### Persistencia recuperable (objetivo, no cambio de `song/1`)
+
+En Linux el [catálogo](CATALOG.md) reindexa `.fm1/takes` y conserva los
+objetos aparte. Las sesiones de edición usan un directorio privado por
+apertura: `session.v1` con generación y revisión activa, `branches.v1`
+con el árbol al editar y JSON autónomos con huellas verificables. El
+bloqueo de escritor y la generación impiden aplicar una revisión obsoleta
+desde otra ventana. Se publican registros completos por cambio de nombre;
+la resistencia a cortes eléctricos en el sistema de archivos sigue sin certificar.
 
 Separar archivo grande de **contenido** por SHA‑256 y registro pequeño de
 **toma** por identificador único. Cada toma conserva su manifiesto propio,

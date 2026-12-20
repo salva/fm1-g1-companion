@@ -19,9 +19,13 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
 * **Descargar del FM-1**: selecciona el puerto para consultar el firmware.
   Elige sólo copia o copia + proyecto y una carpeta. Se vuelve a verificar
   el ZIP en disco antes de convertir la canción a JSON. Puedes cancelar
-  la lectura y decidir al final si quieres abrir el resultado.
-* **Biblioteca y copias** (icono junto a Abrir): añade copias ZIP o BIN
-  a una colección y abre la carpeta raíz para consultar todas sus versiones.
+  la lectura y decidir al final si quieres abrir el resultado. Si se cierra
+  la ventana, «Recuperar capturas» reconcilia los archivos sin tocar MIDI.
+* **Biblioteca y copias** (icono junto a Abrir): importa por lotes ZIP, BIN
+  o JSON a una [colección](../docs/CATALOG.md). Selecciona dos tomas para
+  comparar imágenes o escuchar A/B. Para probar sólo una revisión, abre
+  su proyecto y elige «Simular sólo canción» con el ZIP de origen.
+  «Inspeccionar bucle H1» abre `.syx` y exporta MIDI parcial.
   Puedes verificar una copia suelta o simular en memoria la restauración
   de los datos de usuario entre dos capturas G1 compatibles. La identidad
   MIDI identifica la versión de firmware, no un número de serie.
@@ -36,8 +40,9 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   Editar desde un punto anterior conserva las otras ramas; si hay más de una,
   Rehacer permite elegir. «Recuperar sesión» al inicio o desde Biblioteca
   recupera el árbol y verifica la huella de la versión elegida antes de abrir.
-  Si se pierde el índice o quedó un JSON aislado, se puede importar como
-  documento independiente. Los nombres locales y el árbol no viajan en el JSON.
+  Si se pierde el índice se consulta el último árbol de ediciones guardado;
+  un JSON aislado se puede importar como documento independiente. Los nombres
+  locales y el árbol no viajan en el JSON.
 * **Pasos · STEP**: elige una página de 16 pasos y una de las ocho posiciones
   compartidas. Cada posición admite una capa o el instrumento actual.
   Cambiar de pestaña no cambia el patrón activo. Para editar el otro
@@ -46,14 +51,23 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   cambiar altura, inicio, duración o velocidad, o para borrarla. Pulsa
   un hueco para añadir una nota. Los ataques naranjas carecen de un final
   inequívoco y se conservan sin edición individual.
-* **Escucha**: se renderiza la revisión actual antes de reproducirla.
-  Los cambios detienen la escucha. El menú de exportación genera MIDI o WAV.
+* **Escucha**: se renderiza la revisión actual al reproducir por primera vez.
+  Pulsa el reloj para ir a una parte o la regla para buscar; el icono de
+  repetición delimita un intervalo sólo de escucha. Las ediciones detienen
+  la reproducción. Biblioteca → A/B permite comparar con la revisión anterior.
+  Ctrl+E abre el resumen y las opciones de exportación MIDI y WAV.
   Atajos: Ctrl+O abrir, Ctrl+S guardar copia, Ctrl+Z deshacer,
-  Ctrl+Mayús+Z rehacer y espacio para reproducir/detener fuera de controles.
+  Ctrl+Mayús+Z rehacer y espacio para reproducir/pausar fuera de controles.
 * **Revisiones**: cada apertura crea una sesión privada persistente en
-  `~/.local/share/fm1-companion/`. El botón de carpeta permite recuperar sus
+  `~/.local/share/fm1-companion/`. Historial → Ver carpeta permite recuperar sus
   JSON. Deshacer y rehacer recorren la sesión abierta. Usa **Guardar copia**
   para conservar una versión con nombre propio. Los destinos deben ser nuevos.
 
 La aplicación ejecuta el núcleo Rust en procesos locales sin servidor.
 No hay escritura al FM-1. Créditos del motor: `bundle/fm1-h1 credits`.
+
+Para incluir el ensayo de la canción privada de referencia (120 BPM, 329
+ataques en SONG) al ejecutar `flutter test` desde `desktop/`, define
+`FM1_TEST_CLI="$PWD/../target/release/fm1-h1"` y
+`FM1_TEST_PROJECT="$PWD/../backups/g1-0.1.0/cancion.json"`. La prueba trabaja
+en una sesión temporal y comprueba la huella del original.
