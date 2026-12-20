@@ -83,7 +83,13 @@ void main() {
         await idle();
         expect(find.text('Toma demo · r1'), findsOneWidget);
         expect(find.textContaining('8 partes'), findsOneWidget);
-        await tap('Editar');
+        await tap('Origen y patrón');
+        await reveal(find.byType(SelectableText));
+        expect(
+          t.widget<SelectableText>(find.byType(SelectableText)).data,
+          contains('Huella privada'),
+        );
+        await tap('Editar', up: true);
         if (width == 360) {
           await reveal(find.text('01').first);
           await t.drag(find.text('01').first, const Offset(-210, 0));

@@ -802,10 +802,12 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
           _ => 'Imagen sin referencia',
         }),
         ExpansionTile(
+          key: PageStorageKey('origin:${file.path}:$tool'),
           title: const Text('Origen y patrón'),
           children: [
             SelectableText(
               '${file.uri.pathSegments.last} · $tag\nSwing ${d["swing"]} · ${d["ticks_bucle"]} ticks LOOP\n${d["pasos_activos"]} pasos · ${d["ticks_por_paso"]} ticks/paso\nHuella privada SHA-256\n${session.digest}',
+              key: const PageStorageKey('fingerprint'),
             ),
           ],
         ),
