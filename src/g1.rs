@@ -1,12 +1,13 @@
 //! G1 v1 USB-MIDI client. One request in flight; no flash write operations.
 use crate::{archive::Image, flash::SIZE};
 use anyhow::{anyhow, bail, ensure, Context, Result};
+#[cfg(feature = "midir")]
 use midir::{Ignore, MidiInput, MidiInputConnection, MidiOutput, MidiOutputConnection};
 use serde_json::{json, Value};
-use std::{
-    sync::mpsc::{sync_channel, Receiver},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
-};
+#[cfg(feature = "midir")]
+use std::sync::mpsc::{sync_channel, Receiver};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+mod mobile;
 
 const QUERY: &[u8] = &[240, 0, 50, 69, 0, 0, 0, 64, 127, 247];
 const FULL: &[u8] = &[240, 0, 50, 69, 8, 0, 0, 64, 0, 126, 1, 247];
@@ -80,6 +81,7 @@ fn response(req: &[u8], f: &[u8]) -> Option<(u8, Vec<u8>)> {
     (digits::<5>(crc.finalize()) == f[end..end + 5]).then_some((f[12], data))
 }
 
+#[cfg(feature = "midir")]
 pub struct Device {
     _input: MidiInputConnection<()>,
     output: MidiOutputConnection,
@@ -90,7 +92,7 @@ pub struct Device {
     _lease: linux::Lease,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "midir", target_os = "linux"))]
 mod linux {
     use super::*;
     use std::{
@@ -176,6 +178,7 @@ fn match_page_session_crc_and_7bit_mask() {
     assert!(response(&req, &reply).is_none());
 }
 
+#[cfg(feature = "midir")]
 impl Device {
     /// Enumerate paired ports without transmitting to unrelated MIDI devices.
     pub fn ports() -> Result<Vec<String>> {
@@ -271,8 +274,45 @@ impl Device {
         Ok(None)
     }
 
+    pub fn info(&mut self) -> Result<Value> {
+        Protocol::info(self)
+    }
+    pub fn dump(
+        &mut self,
+        info: Value,
+        progress: impl FnMut(usize) -> Result<()>,
+    ) -> Result<Image> {
+        read_session(self.token, info, progress, |op, index| {
+            if op != b'A' {
+                return self.command(op, index);
+            }
+            let abort = request(b'A', self.token, 0);
+            let released = self.ask(&abort, |f| response(&abort, f));
+            if !matches!(released, Ok(Some((0 | 2, _)))) {
+                // G1 expires after >5000 ms without progress, even if the
+                // cable disappears and the abort ACK cannot reach us.
+                std::thread::sleep(Duration::from_millis(5100));
+                bail!("Sin confirmación de liberación; se esperó la caducidad G1");
+            }
+            Ok(Vec::new())
+        })
+    }
+}
+
+#[cfg(feature = "midir")]
+impl Protocol for Device {
+    fn token(&self) -> u32 {
+        self.token
+    }
+    fn ask<T>(&mut self, frame: &[u8], decode: impl Fn(&[u8]) -> Option<T>) -> Result<Option<T>> {
+        Device::ask(self, frame, decode)
+    }
+}
+trait Protocol {
+    fn token(&self) -> u32;
+    fn ask<T>(&mut self, frame: &[u8], decode: impl Fn(&[u8]) -> Option<T>) -> Result<Option<T>>;
     fn command(&mut self, op: u8, index: usize) -> Result<Vec<u8>> {
-        let req = request(op, self.token, index);
+        let req = request(op, self.token(), index);
         let attempts = if op == b'E' { 1 } else { 3 };
         for _ in 0..attempts {
             if let Some((status, body)) = self.ask(&req, |f| response(&req, f))? {
@@ -291,20 +331,18 @@ impl Device {
         bail!("Sin respuesta G1 válida a {} (página {index})", op as char)
     }
 
-    pub fn info(&mut self) -> Result<Value> {
+    fn info(&mut self) -> Result<Value> {
         let short = self
             .ask(QUERY, identity)?
             .context("Sin respuesta de identificación FM-1")?;
-        let id = self
-            .ask(FULL, identity)?
-            .filter(|s| s.starts_with(&short))
-            .unwrap_or(short);
+        let full = self.ask(FULL, identity)?.filter(|s| s.starts_with(&short));
+        let id = full.as_ref().unwrap_or(&short);
         let code = &id[5..];
         let mut name = "Desconocido";
         let mut version = None;
         if code.starts_with("481") || code.starts_with("471") {
             name = if code.starts_with("481") { "H1" } else { "G1" };
-            if code.len() == 9 && code.bytes().all(|v| v.is_ascii_digit()) {
+            if full.is_some() && code.len() == 9 && code.bytes().all(|v| v.is_ascii_digit()) {
                 version = Some(format!(
                     "{}.{}.{}",
                     code[3..5].parse::<u8>()?,
@@ -334,29 +372,7 @@ impl Device {
         }
         Ok(info)
     }
-
-    pub fn dump(
-        &mut self,
-        info: Value,
-        progress: impl FnMut(usize) -> Result<()>,
-    ) -> Result<Image> {
-        read_session(self.token, info, progress, |op, index| {
-            if op != b'A' {
-                return self.command(op, index);
-            }
-            let abort = request(b'A', self.token, 0);
-            let released = self.ask(&abort, |f| response(&abort, f));
-            if !matches!(released, Ok(Some((0 | 2, _)))) {
-                // G1 expires after >5000 ms without progress, even if the
-                // cable disappears and the abort ACK cannot reach us.
-                std::thread::sleep(Duration::from_millis(5100));
-                bail!("Sin confirmación de liberación; se esperó la caducidad G1");
-            }
-            Ok(Vec::new())
-        })
-    }
 }
-
 fn read_session(
     token: u32,
     mut info: Value,
@@ -391,7 +407,20 @@ fn read_session(
         info["crc32"] = json!(crc);
         info["saved_unix"] = json!(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
         info["session"] = json!(token);
-        Ok(Image::from_g1(bytes, info))
+        #[cfg(feature = "midir")]
+        return Ok(Image::from_g1(bytes, info));
+        #[cfg(not(feature = "midir"))]
+        {
+            use sha2::{Digest, Sha256};
+            info["schema"] = json!(1);
+            info["source"] = json!("G1 USB-MIDI");
+            info["sha256"] = json!(format!("{:x}", Sha256::digest(&bytes)));
+            Ok(Image {
+                bytes,
+                manifest: info,
+                checked: true,
+            })
+        }
     })();
     if result.is_err() {
         if let Err(e) = command(b'A', 0) {
