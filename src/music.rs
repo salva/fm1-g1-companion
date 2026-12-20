@@ -53,6 +53,14 @@ unsafe extern "C" {
 }
 
 pub fn wav(song: &Song, output: impl Write + Seek) -> Result<()> {
+    wav_until(song, output, || false)
+}
+
+pub fn wav_until(
+    song: &Song,
+    output: impl Write + Seek,
+    cancelled: impl Fn() -> bool,
+) -> Result<()> {
     let frames = song.frames();
     ensure!(
         frames * 6 + 128 < u32::MAX as u64,
@@ -84,6 +92,7 @@ pub fn wav(song: &Song, output: impl Write + Seek) -> Result<()> {
     let mut pcm = [0i32; 512];
     let mut frame = 0u64;
     for pos in (0..frames).step_by(256) {
+        ensure!(!cancelled(), "Exportación cancelada");
         let n = (frames - pos).min(256);
         let ms = if (pos + n) * 60 >= 44100 * (frame + 1) {
             frame += 1;

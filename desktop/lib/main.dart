@@ -41,6 +41,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Session? session;
   final transport = Transport();
   CaptureJob? job;
+  Process? exporting;
+  bool cancellingExport = false;
   bool busy = false;
   String? incident;
   double? progress;
@@ -57,6 +59,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    if (exporting != null) {
+      message('Espera al resultado o cancela la exportación antes de cerrar.');
+      return AppExitResponse.cancel;
+    }
     if (job case final task?) {
       final phase = task.stage;
       final cancel = await showDialog<bool>(
@@ -193,7 +199,36 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (dest == null) return;
     final file = dest.path.endsWith('.$ext') ? dest.path : '${dest.path}.$ext';
     await s.check(s.index);
-    await run([project ? 'save' : 'export', s.path, file]);
+    if (project) {
+      await run(['save', s.path, file]);
+    } else {
+      final process = await Process.start(cli, ['export', s.path, file]);
+      if (mounted) {
+        setState(() {
+          exporting = process;
+          cancellingExport = false;
+        });
+      }
+      final output = process.stdout.drain<void>();
+      final errors = process.stderr
+          .transform(const Utf8Decoder(allowMalformed: true))
+          .join();
+      try {
+        final code = await process.exitCode;
+        await output;
+        final text = (await errors).trim();
+        if (code != 0) {
+          if (await File(file).exists()) {
+            throw Exception('Destino presente sin confirmar: $file. $text');
+          }
+          throw Exception(
+            text.isEmpty ? 'No se publicó la exportación.' : text,
+          );
+        }
+      } finally {
+        if (mounted) setState(() => exporting = null);
+      }
+    }
     try {
       if (project) {
         await s.inspect(file);
@@ -515,6 +550,21 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 height: 3,
                 child: busy ? LinearProgressIndicator(value: progress) : null,
               ),
+              if (exporting case final process?)
+                TextButton(
+                  onPressed: cancellingExport
+                      ? null
+                      : () => setState(
+                          () => cancellingExport = process.kill(
+                            ProcessSignal.sigint,
+                          ),
+                        ),
+                  child: Text(
+                    cancellingExport
+                        ? 'Esperando resultado…'
+                        : 'Cancelar exportación',
+                  ),
+                ),
               if (job case final task?)
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,

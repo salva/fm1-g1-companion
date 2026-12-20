@@ -591,16 +591,22 @@ fn use_song(command: &Command, song: &Song, is_project: bool) -> Result<()> {
             ensure!(status.success(), "No se pudo reproducir el WAV");
         }
         Command::Export { output, .. } => {
+            use std::sync::atomic::{AtomicBool, Ordering};
+            static CANCEL: AtomicBool = AtomicBool::new(false);
+            #[cfg(feature = "midir")]
+            ctrlc::set_handler(|| CANCEL.store(true, Ordering::Relaxed))?;
+            let cancelled = || CANCEL.load(Ordering::Relaxed);
             publish(output, |file| {
                 match output.extension().and_then(|e| e.to_str()) {
-                    Some("wav") => music::wav(song, BufWriter::new(file)),
+                    Some("wav") => music::wav_until(song, BufWriter::new(file), cancelled)?,
                     Some("mid") => {
                         use std::io::Write;
                         file.write_all(&music::midi(song, true)?.0)?;
-                        Ok(())
                     }
                     _ => bail!("Destino esperado: .mid o .wav"),
                 }
+                ensure!(!cancelled(), "Exportación cancelada");
+                Ok(())
             })?;
         }
         _ => unreachable!(),
