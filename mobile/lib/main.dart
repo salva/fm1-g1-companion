@@ -394,38 +394,49 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     };
     await library.verifyTake(current!);
     guard(token);
-    File file;
-    if (ext == 'wav') {
-      setState(() {
-        rendering = true;
-        message = 'Preparando WAV H1…';
-      });
-      file = await renderer.prepare(library.root, value.project);
-      guard(token);
-      setState(() {
-        rendering = false;
-        message = 'WAV preparado.';
-      });
-    } else {
-      final midi = ext == 'mid';
-      if (midi ? value.midi.isEmpty : !value.canShareProject) {
-        throw AbiError(-6);
+    Directory? staging;
+    try {
+      File file;
+      if (ext == 'wav') {
+        setState(() {
+          rendering = true;
+          message = 'Preparando WAV H1…';
+        });
+        file = await renderer.prepare(library.root, value.project);
+        guard(token);
+        setState(() {
+          rendering = false;
+          message = 'WAV preparado.';
+        });
+      } else {
+        final midi = ext == 'mid';
+        if (midi ? value.midi.isEmpty : !value.canShareProject) {
+          throw AbiError(-6);
+        }
+        final dir = await library.root.createTemp('delivery-');
+        staging = dir;
+        final bytes = midi ? value.midi : value.project;
+        final tmp = await File('${dir.path}/data.partial')
+            .writeAsBytes(bytes, flush: true);
+        if (!listEquals(bytes, await tmp.readAsBytes())) throw AbiError(-6);
+        file = await tmp.rename(
+          '${dir.path}/${midi ? "cancion.mid" : "proyecto.json"}',
+        );
+        guard(token);
+        if (!midi && !(await library.abi.load(file.path)).canShareProject) {
+          throw AbiError(-6);
+        }
       }
-      final dir = await library.root.createTemp('delivery-');
-      final bytes = midi ? value.midi : value.project;
-      final tmp = await File('${dir.path}/data.partial')
-          .writeAsBytes(bytes, flush: true);
-      if (!listEquals(bytes, await tmp.readAsBytes())) throw AbiError(-6);
-      file = await tmp.rename(
-        '${dir.path}/${midi ? "cancion.mid" : "proyecto.json"}',
-      );
       guard(token);
-      if (!midi && !(await library.abi.load(file.path)).canShareProject) {
-        throw AbiError(-6);
+      await deliver(file, share ? Stage.sharing : stage, id, share: share);
+    } finally {
+      // Shares have their own verified attachment. Never remove a take or WAV.
+      try {
+        await staging?.delete(recursive: true);
+      } on FileSystemException {
+        // A cleanup error does not change the result of the external delivery.
       }
     }
-    guard(token);
-    await deliver(file, share ? Stage.sharing : stage, id, share: share);
   });
 
   @override
