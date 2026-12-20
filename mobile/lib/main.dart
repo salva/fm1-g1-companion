@@ -105,7 +105,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
       suspended = false;
       pickerResume?.complete();
       pickerResume = null;
-      if (busy) {
+      if (busy || capturing) {
         resumePending = true;
       } else {
         recover();
@@ -200,7 +200,8 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     if (file != null) {
       await validate(file, restoring: true);
       if (startup) page = 2;
-      message = 'Última copia reabierta y validada.';
+      message =
+          history?.recoveryWarning ?? 'Última copia reabierta y validada.';
     }
     if (previous.isNotEmpty) message = previous;
   });
@@ -252,7 +253,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     history = tree;
     bind(value);
     diagnostic = 'Copia validada';
-    message = '';
+    message = tree?.recoveryWarning ?? '';
   }
 
   void open([File? existing]) => task(() async {
@@ -527,10 +528,14 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   if (player && !small)
-                    TransportBar(
-                      transport,
-                      enabled: !locked,
-                      compact: page != 2 || editing,
+                    SafeArea(
+                      top: false,
+                      bottom: editing,
+                      child: TransportBar(
+                        transport,
+                        enabled: !locked,
+                        compact: page != 2 || editing,
+                      ),
                     ),
                   if (!editing) nav,
                 ],
@@ -623,6 +628,12 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
                           if (mounted) {
                             if (value) transport.pause();
                             setState(() => capturing = value);
+                            if (!value && resumePending && !suspended) {
+                              resumePending = false;
+                              scheduleMicrotask(() {
+                                if (mounted && !busy) recover();
+                              });
+                            }
                           }
                         },
                       ),
@@ -667,7 +678,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     void submit(Data action, String label) => apply(value, action, label);
     final tag = 'Toma ${take(file)} · $revision';
     final controls = <Widget>[
-      if (inline) TransportBar(transport, enabled: !locked, compact: true),
+      if (inline) TransportBar(transport, enabled: !locked),
       if (tool == 0) ...[
         Plate(d, title, tag),
         const SizedBox(height: 12),
