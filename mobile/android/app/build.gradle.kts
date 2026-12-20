@@ -17,6 +17,10 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.fm1_mobile"
+        // Keep the synthetic stress runner away from real takes and grants.
+        if (providers.gradleProperty("fm1Stress").orNull == "true") {
+            applicationIdSuffix = ".stress"
+        }
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion

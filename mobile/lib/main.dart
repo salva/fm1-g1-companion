@@ -9,6 +9,7 @@ import 'abi.dart';
 import 'catalog.dart';
 import 'delivery.dart';
 import 'device.dart';
+import 'draft_store.dart';
 import 'help.dart';
 import 'history.dart';
 import 'library.dart';
@@ -677,7 +678,12 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     final tree = history;
     void submit(Data action, String label) => apply(value, action, label);
     final tag = 'Toma ${take(file)} · $revision';
+    final drafts = tree == null ? null : Directory('${tree.file.path}.drafts');
     final controls = <Widget>[
+      if (drafts != null && DraftStore.hasDrafts(drafts))
+        const Text(
+          'Borrador sin confirmar. Vuelve al mismo ajuste para recuperarlo o descartarlo.',
+        ),
       if (inline) TransportBar(transport, enabled: !locked),
       if (tool == 0) ...[
         Plate(d, title, tag),
@@ -813,9 +819,16 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
         ),
       ],
       if (tool == 2)
-        PatternEditor(info: d, layer: layer, revision: tag, apply: submit),
+        PatternEditor(
+          info: d,
+          layer: layer,
+          revision: tag,
+          apply: submit,
+          drafts: drafts,
+        ),
       if (tool == 3)
         Mixer(
+          drafts: drafts,
           info: d,
           layer: layer,
           section: section,
