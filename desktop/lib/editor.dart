@@ -4,6 +4,8 @@ import 'session.dart';
 import 'roll.dart';
 import 'steps.dart';
 import 'knob.dart';
+import 'transport.dart';
+import 'playhead.dart';
 
 const inks = [
   Color(0xff00695c),
@@ -24,7 +26,8 @@ enum Tool {
 }
 
 class Editor extends StatefulWidget {
-  const Editor(this.session, this.work, {super.key});
+  const Editor(this.session, this.work, {super.key, this.transport});
+  final Transport? transport;
   final Session session;
   final void Function(Future<void> Function()) work;
   @override
@@ -190,6 +193,16 @@ class _EditorState extends State<Editor> {
         ),
         if (count > 0) ...[
           Text('Parte $section / $count'),
+          if (song && widget.transport != null)
+            IconButton(
+              tooltip: 'Escuchar desde esta parte',
+              icon: const Icon(Icons.play_circle_outline),
+              onPressed: () {
+                final t = widget.transport!;
+                t.seekPart(section);
+                if (!t.active) t.play();
+              },
+            ),
           op('←', 'move', section > 1, section - 1),
           op('→', 'move', section < count, section + 1),
           op('Duplicar', 'duplicate', count < 16),
@@ -256,48 +269,53 @@ class _EditorState extends State<Editor> {
             );
             final matrix = SingleChildScrollView(
               scrollDirection: Axis.horizontal,
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      for (int j = 1; j <= count; j++)
-                        SizedBox(
-                          width: size,
-                          height: h,
-                          child: TextButton(
-                            style: TextButton.styleFrom(
-                              padding: EdgeInsets.zero,
-                              backgroundColor: j == section
-                                  ? Colors.black87
-                                  : null,
-                              foregroundColor: j == section
-                                  ? Colors.white
-                                  : null,
-                            ),
-                            onPressed: () => setState(() => section = j),
-                            child: Text('$j'),
-                          ),
-                        ),
-                    ],
-                  ),
-                  for (final l in layers)
+              child: CustomPaint(
+                foregroundPainter: song && widget.transport != null
+                    ? Playhead(widget.transport!)
+                    : null,
+                child: Column(
+                  children: [
                     Row(
                       children: [
-                        for (int j = 0; j < count; j++)
+                        for (int j = 1; j <= count; j++)
                           SizedBox(
                             width: size,
                             height: h,
-                            child: cell(
-                              l,
-                              j,
-                              parts[j].contains(l['id']) ||
-                                  !arr['known_layers'].contains(l['id']),
-                              enabled,
+                            child: TextButton(
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                backgroundColor: j == section
+                                    ? Colors.black87
+                                    : null,
+                                foregroundColor: j == section
+                                    ? Colors.white
+                                    : null,
+                              ),
+                              onPressed: () => setState(() => section = j),
+                              child: Text('$j'),
                             ),
                           ),
                       ],
                     ),
-                ],
+                    for (final l in layers)
+                      Row(
+                        children: [
+                          for (int j = 0; j < count; j++)
+                            SizedBox(
+                              width: size,
+                              height: h,
+                              child: cell(
+                                l,
+                                j,
+                                parts[j].contains(l['id']) ||
+                                    !arr['known_layers'].contains(l['id']),
+                                enabled,
+                              ),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             );
             if (box.maxWidth < w + size * 2) {
@@ -659,6 +677,7 @@ class _EditorState extends State<Editor> {
         else
           Roll(
             zoom: zoom,
+            transport: active ? widget.transport : null,
             layer: owner,
             meter: (m['meter'] as List).cast<int>(),
             ticks: m['loop_ticks'],

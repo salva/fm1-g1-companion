@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
+import 'transport.dart';
+import 'playhead.dart';
 
 String pitchName(int note) {
   const names = [
@@ -27,6 +29,7 @@ class Roll extends StatelessWidget {
     required this.layer,
     required this.meter,
     required this.zoom,
+    this.transport,
     required this.ticks,
     required this.notes,
     required this.ink,
@@ -37,6 +40,7 @@ class Roll extends StatelessWidget {
   final int layer, ticks;
   final List<int> meter;
   final double zoom;
+  final Transport? transport;
   final List<Json> notes;
   final Color ink;
   final ValueChanged<Json> change;
@@ -178,162 +182,174 @@ class Roll extends StatelessWidget {
               child: SizedBox(
                 width: width + 64,
                 height: row + pianoHeight + 78,
-                child: Stack(
-                  children: [
-                    const Positioned(left: 0, top: 0, child: Text('Compás')),
-                    for (int t = 0; t < ticks; t += beat)
-                      if (t % bar == 0 || unit * beat >= 42)
-                        Positioned(
-                          left: 66 + unit * t,
-                          top: 0,
-                          child: Text(
-                            '${t ~/ bar + 1}.${(t % bar) ~/ beat + 1}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: t % bar == 0
-                                  ? FontWeight.bold
-                                  : FontWeight.normal,
-                            ),
-                          ),
-                        ),
-                    const Positioned(
-                      left: 0,
-                      bottom: 22,
-                      child: Text(
-                        'Vel.',
-                        style: TextStyle(fontWeight: FontWeight.bold),
-                      ),
-                    ),
-                    const Positioned(
-                      left: 64,
-                      right: 0,
-                      bottom: 0,
-                      height: 72,
-                      child: ColoredBox(color: Color(0xffedf1ed)),
-                    ),
-                    for (int p = low; p <= high; p++)
-                      Positioned(
-                        top: row * (high - p + 1),
-                        left: 0,
-                        right: 0,
-                        height: row - 1,
-                        child: Row(
-                          children: [
-                            SizedBox(
-                              width: 64,
-                              child: Text(
-                                pitchName(p),
-                                style: const TextStyle(fontSize: 12),
+                child: CustomPaint(
+                  foregroundPainter: transport == null
+                      ? null
+                      : Playhead(transport!, pattern: true, offset: 64),
+                  child: Stack(
+                    children: [
+                      const Positioned(left: 0, top: 0, child: Text('Compás')),
+                      for (int t = 0; t < ticks; t += beat)
+                        if (t % bar == 0 || unit * beat >= 42)
+                          Positioned(
+                            left: 66 + unit * t,
+                            top: 0,
+                            child: Text(
+                              '${t ~/ bar + 1}.${(t % bar) ~/ beat + 1}',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: t % bar == 0
+                                    ? FontWeight.bold
+                                    : FontWeight.normal,
                               ),
                             ),
-                            Expanded(
-                              child: GestureDetector(
-                                onTapUp: (d) {
-                                  final tick =
-                                      (d.localPosition.dx / unit / 24).floor() *
-                                      24;
-                                  if (editable && tick < ticks - 1) {
-                                    edit(context, tick, p);
-                                  }
-                                },
-                                child: ColoredBox(
-                                  color: pitchName(p).contains('♯')
-                                      ? const Color(0xffe6e9e5)
-                                      : const Color(0xfff3f5f2),
+                          ),
+                      const Positioned(
+                        left: 0,
+                        bottom: 22,
+                        child: Text(
+                          'Vel.',
+                          style: TextStyle(fontWeight: FontWeight.bold),
+                        ),
+                      ),
+                      const Positioned(
+                        left: 64,
+                        right: 0,
+                        bottom: 0,
+                        height: 72,
+                        child: ColoredBox(color: Color(0xffedf1ed)),
+                      ),
+                      for (int p = low; p <= high; p++)
+                        Positioned(
+                          top: row * (high - p + 1),
+                          left: 0,
+                          right: 0,
+                          height: row - 1,
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 64,
+                                child: Text(
+                                  pitchName(p),
+                                  style: const TextStyle(fontSize: 12),
                                 ),
                               ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    for (int t = 0; t < ticks; t += 24)
-                      Positioned(
-                        left: 64 + t * unit,
-                        top: row,
-                        bottom: 0,
-                        child: IgnorePointer(
-                          child: Container(
-                            width: t % bar == 0 ? 2 : 1,
-                            color: t % beat == 0
-                                ? Colors.black26
-                                : Colors.black12,
-                          ),
-                        ),
-                      ),
-                    for (final n in notes)
-                      Positioned(
-                        top: row * (high - (n['note'] as int) + 1) + 2,
-                        left: 64 + unit * (n['tick'] as int),
-                        width: math.max(
-                          5.0,
-                          n['release'] == null
-                              ? 5.0
-                              : unit * ((n['duration'] ?? 1) as int) - 1,
-                        ),
-                        height: row - 5,
-                        child: Tooltip(
-                          message:
-                              '${pitchName(n["note"])} · tick ${n["tick"]} · ${n["release"] == null ? "Final ambiguo" : "${n["duration"]} ticks · vel. ${n["velocity"]}"}',
-                          child: Material(
-                            color: n['release'] == null
-                                ? Colors.deepOrange
-                                : ink,
-                            borderRadius: BorderRadius.circular(4),
-                            child: InkWell(
-                              onTap: !editable || n['release'] == null
-                                  ? null
-                                  : () =>
-                                        edit(context, n['tick'], n['note'], n),
-                            ),
-                          ),
-                        ),
-                      ),
-                    for (final entry in velocities.entries)
-                      Positioned(
-                        left: 64 + unit * entry.key,
-                        bottom: 0,
-                        width: math.min(18, unit * (ticks - entry.key)),
-                        height: 72,
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            for (final n in entry.value)
                               Expanded(
-                                child: Tooltip(
-                                  message:
-                                      '${pitchName(n["note"])} · velocidad ${n["velocity"]} · tick ${entry.key}',
-                                  child: Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      onTap: editable && n['release'] != null
-                                          ? () => edit(
-                                              context,
-                                              entry.key,
-                                              n['note'],
-                                              n,
-                                            )
-                                          : null,
-                                      child: Align(
-                                        alignment: Alignment.bottomLeft,
-                                        child: Container(
-                                          width: 6,
-                                          height: math.max(
-                                            2.0,
-                                            70.0 * (n['velocity'] as int) / 127,
+                                child: GestureDetector(
+                                  onTapUp: (d) {
+                                    final tick =
+                                        (d.localPosition.dx / unit / 24)
+                                            .floor() *
+                                        24;
+                                    if (editable && tick < ticks - 1) {
+                                      edit(context, tick, p);
+                                    }
+                                  },
+                                  child: ColoredBox(
+                                    color: pitchName(p).contains('♯')
+                                        ? const Color(0xffe6e9e5)
+                                        : const Color(0xfff3f5f2),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      for (int t = 0; t < ticks; t += 24)
+                        Positioned(
+                          left: 64 + t * unit,
+                          top: row,
+                          bottom: 0,
+                          child: IgnorePointer(
+                            child: Container(
+                              width: t % bar == 0 ? 2 : 1,
+                              color: t % beat == 0
+                                  ? Colors.black26
+                                  : Colors.black12,
+                            ),
+                          ),
+                        ),
+                      for (final n in notes)
+                        Positioned(
+                          top: row * (high - (n['note'] as int) + 1) + 2,
+                          left: 64 + unit * (n['tick'] as int),
+                          width: math.max(
+                            5.0,
+                            n['release'] == null
+                                ? 5.0
+                                : unit * ((n['duration'] ?? 1) as int) - 1,
+                          ),
+                          height: row - 5,
+                          child: Tooltip(
+                            message:
+                                '${pitchName(n["note"])} · tick ${n["tick"]} · ${n["release"] == null ? "Final ambiguo" : "${n["duration"]} ticks · vel. ${n["velocity"]}"}',
+                            child: Material(
+                              color: n['release'] == null
+                                  ? Colors.deepOrange
+                                  : ink,
+                              borderRadius: BorderRadius.circular(4),
+                              child: InkWell(
+                                onTap: !editable || n['release'] == null
+                                    ? null
+                                    : () => edit(
+                                        context,
+                                        n['tick'],
+                                        n['note'],
+                                        n,
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      for (final entry in velocities.entries)
+                        Positioned(
+                          left: 64 + unit * entry.key,
+                          bottom: 0,
+                          width: math.min(18, unit * (ticks - entry.key)),
+                          height: 72,
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              for (final n in entry.value)
+                                Expanded(
+                                  child: Tooltip(
+                                    message:
+                                        '${pitchName(n["note"])} · velocidad ${n["velocity"]} · tick ${entry.key}',
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: InkWell(
+                                        onTap: editable && n['release'] != null
+                                            ? () => edit(
+                                                context,
+                                                entry.key,
+                                                n['note'],
+                                                n,
+                                              )
+                                            : null,
+                                        child: Align(
+                                          alignment: Alignment.bottomLeft,
+                                          child: Container(
+                                            width: 6,
+                                            height: math.max(
+                                              2.0,
+                                              70.0 *
+                                                  (n['velocity'] as int) /
+                                                  127,
+                                            ),
+                                            color: n['release'] == null
+                                                ? Colors.deepOrange
+                                                : ink,
                                           ),
-                                          color: n['release'] == null
-                                              ? Colors.deepOrange
-                                              : ink,
                                         ),
                                       ),
                                     ),
                                   ),
                                 ),
-                              ),
-                          ],
+                            ],
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );

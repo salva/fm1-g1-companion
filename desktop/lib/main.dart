@@ -15,6 +15,8 @@ import 'capture_recovery.dart';
 import 'history.dart';
 import 'delivery.dart';
 import 'help.dart';
+import 'transport.dart';
+import 'legacy.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -37,7 +39,7 @@ class Studio extends StatefulWidget {
 
 class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Session? session;
-  Process? player;
+  final transport = Transport();
   CaptureJob? job;
   bool busy = false;
   String? incident;
@@ -46,6 +48,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     session = widget.openSession;
+    if (session case final s?) transport.bind(s.path, s.info, reset: true);
     WidgetsBinding.instance.addObserver(this);
     if (widget.initial != null) {
       work(() => load(File(widget.initial!).absolute.path));
@@ -80,18 +83,19 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
           ],
         ),
       );
-      if (mounted && job == task && cancel == true && phase == task.stage)
+      if (mounted && job == task && cancel == true && phase == task.stage) {
         setState(task.cancel);
+      }
       return AppExitResponse.cancel;
     }
-    stop();
+    transport.stop();
     return AppExitResponse.exit;
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    stop();
+    transport.dispose();
     super.dispose();
   }
 
@@ -103,16 +107,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     }
   }
 
-  void stop() {
-    player?.kill();
-    player = null;
-  }
-
   Future<void> work(Future<void> Function() action) async {
     if (busy) return;
+    final previous = session;
+    transport.pause();
     setState(() {
       busy = true;
-      stop();
     });
     try {
       await action();
@@ -128,6 +128,9 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
       message('$e');
     } finally {
       if (mounted) {
+        if (session case final s?) {
+          transport.bind(s.path, s.info, reset: s != previous);
+        }
         setState(() {
           busy = false;
           job = null;
@@ -350,29 +353,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> play() async {
-    final dir = await Directory.systemTemp.createTemp('fm1-');
-    try {
-      final wav = '${dir.path}/mix.wav';
-      await run(['export', session!.path, wav]);
-      final p = await Process.start('aplay', ['-q', wav]);
-      player = p;
-      final errors = p.stderr.transform(utf8.decoder).join();
-      p.stdout.drain<void>();
-      p.exitCode.then((code) async {
-        final text = await errors;
-        if (mounted && player == p) {
-          setState(() => player = null);
-          if (code != 0) message(text);
-        }
-        await dir.delete(recursive: true);
-      });
-    } catch (_) {
-      await dir.delete(recursive: true);
-      rethrow;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final s = session;
@@ -411,13 +391,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
             ): () =>
                 work(() => revision(redo: true)),
           const SingleActivator(LogicalKeyboardKey.space): () {
-            if (!busy) {
-              if (player == null) {
-                work(play);
-              } else {
-                setState(stop);
-              }
-            }
+            if (!busy) transport.toggle();
           },
         },
       },
@@ -463,6 +437,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                             'Recuperar capturas',
                             'Añadir copia',
                             'Verificar copia',
+                            'Inspeccionar bucle H1 (.syx)',
                             'Simular restauración',
                             if (s != null) 'Simular sólo canción',
                             'Primera copia de H1',
@@ -474,7 +449,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                         onSelected: (label) => work(() async {
                           switch (label) {
                             case 'Abrir biblioteca':
-                              final path = await browse(context);
+                              final path = await browseCatalog(
+                                context,
+                                onCompare: compareTakeProjects(compareProjects),
+                              );
                               if (path != null) await load(path);
                             case 'Recuperar sesión':
                               await recover();
@@ -484,6 +462,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               await collect(context);
                             case 'Verificar copia':
                               await verify(context);
+                            case 'Inspeccionar bucle H1 (.syx)':
+                              await inspectLegacy(context);
                             case 'Simular restauración':
                               await compare(context);
                             case 'Simular sólo canción':
@@ -578,71 +558,73 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                     horizontal: 22,
                     vertical: 12,
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      IconButton.filled(
-                        style: IconButton.styleFrom(
-                          backgroundColor: const Color(0xffff743e),
-                          foregroundColor: Colors.black,
-                        ),
-                        tooltip: player == null ? 'Reproducir' : 'Detener',
-                        onPressed: busy
-                            ? null
-                            : () =>
-                                  player == null ? work(play) : setState(stop),
-                        icon: Icon(
-                          player == null ? Icons.play_arrow : Icons.stop,
-                        ),
-                      ),
-                      const SizedBox(width: 16),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              s.source.split('/').last,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 18,
-                                fontWeight: FontWeight.bold,
-                              ),
+                      if (compact) TransportBar(transport, enabled: !busy),
+                      Row(
+                        children: [
+                          if (!compact) ...[
+                            Expanded(
+                              flex: 2,
+                              child: TransportBar(transport, enabled: !busy),
                             ),
+                            const SizedBox(width: 16),
+                          ],
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  s.source.split('/').last,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 18,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                                Text(
+                                  '${s.info["modo"]} · ${s.info["bpm"]} BPM · ${s.info["compas"]} · H1',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(color: Colors.white70),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (!compact)
                             Text(
-                              '${s.info["modo"]}   ·   ${s.info["bpm"]} BPM   ·   ${s.info["compas"]}   ·   ${s.info["duracion_segundos"].toStringAsFixed(1)} s',
+                              'Revisión ${s.index + 1} · local',
                               style: const TextStyle(color: Colors.white70),
                             ),
-                          ],
-                        ),
-                      ),
-                      if (!compact)
-                        Text(
-                          'Revisión ${s.index + 1} · local',
-                          style: const TextStyle(color: Colors.white70),
-                        ),
-                      for (final delta in [-1, 1])
-                        IconButton(
-                          color: Colors.white,
-                          disabledColor: Colors.white30,
-                          tooltip: delta < 0 ? 'Deshacer' : 'Rehacer',
-                          onPressed:
-                              busy ||
-                                  (delta < 0
-                                      ? s.parent == null
-                                      : s.children.isEmpty)
-                              ? null
-                              : () => work(
-                                  () => delta < 0
-                                      ? s.jump(s.parent!)
-                                      : revision(redo: true),
-                                ),
-                          icon: Icon(delta < 0 ? Icons.undo : Icons.redo),
-                        ),
-                      IconButton(
-                        color: Colors.white,
-                        tooltip: 'Historial y ramas',
-                        onPressed: busy ? null : () => work(() => revision()),
-                        icon: const Icon(Icons.history),
+                          for (final delta in [-1, 1])
+                            IconButton(
+                              color: Colors.white,
+                              disabledColor: Colors.white30,
+                              tooltip: delta < 0 ? 'Deshacer' : 'Rehacer',
+                              onPressed:
+                                  busy ||
+                                      (delta < 0
+                                          ? s.parent == null
+                                          : s.children.isEmpty)
+                                  ? null
+                                  : () => work(
+                                      () => delta < 0
+                                          ? s.jump(s.parent!)
+                                          : revision(redo: true),
+                                    ),
+                              icon: Icon(delta < 0 ? Icons.undo : Icons.redo),
+                            ),
+                          IconButton(
+                            color: Colors.white,
+                            tooltip: 'Historial y ramas',
+                            onPressed: busy
+                                ? null
+                                : () => work(() => revision()),
+                            icon: const Icon(Icons.history),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -650,7 +632,12 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 Expanded(
                   child: AbsorbPointer(
                     absorbing: busy,
-                    child: Editor(s, work, key: ObjectKey(s)),
+                    child: Editor(
+                      s,
+                      work,
+                      transport: transport,
+                      key: ObjectKey(s),
+                    ),
                   ),
                 ),
               ],

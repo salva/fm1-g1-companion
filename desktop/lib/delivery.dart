@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
+import 'h1_audio.dart';
 
 Future<String?> chooseDelivery(
   BuildContext context,
@@ -68,28 +69,22 @@ Future<String?> chooseDelivery(
 Future<void> verifyDelivery(File file, Json report, bool wav) async {
   final stream = await file.open();
   try {
+    if (wav) {
+      await pcmOffset(stream, report['frames']);
+      return;
+    }
     final size = await stream.length();
-    final bytes = await stream.read(wav ? 68 : 14);
+    final bytes = await stream.read(14);
     final data = ByteData.sublistView(bytes);
     bool tag(int offset, String text) =>
         String.fromCharCodes(bytes, offset, offset + text.length) == text;
-    final valid = wav
-        ? bytes.length == 68 &&
-              size == report['pcm_bytes'] + 68 &&
-              tag(0, 'RIFF') &&
-              tag(8, 'WAVE') &&
-              tag(60, 'data') &&
-              data.getUint32(4, Endian.little) == size - 8 &&
-              data.getUint32(64, Endian.little) == size - 68 &&
-              data.getUint16(22, Endian.little) == 2 &&
-              data.getUint32(24, Endian.little) == 44100 &&
-              data.getUint16(34, Endian.little) == 24
-        : bytes.length == 14 &&
-              size == report['midi_bytes'] &&
-              tag(0, 'MThd') &&
-              data.getUint16(8) == 1 &&
-              data.getUint16(10) == report['midi']['tracks'] + 1 &&
-              data.getUint16(12) == 96;
+    final valid =
+        bytes.length == 14 &&
+        size == report['midi_bytes'] &&
+        tag(0, 'MThd') &&
+        data.getUint16(8) == 1 &&
+        data.getUint16(10) == report['midi']['tracks'] + 1 &&
+        data.getUint16(12) == 96;
     if (!valid) throw const FormatException('Tamaño o cabecera incompatibles');
   } finally {
     await stream.close();
