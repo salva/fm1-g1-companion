@@ -93,7 +93,18 @@ class _DeliveryState extends State<_Delivery> {
 
   String get summary {
     final layers = data['music']?['layers'] as List?;
-    final solo = layers?.where((l) => l['solo'] == true).map((l) => l['id']);
+    final effective = (data['capas'] as List?)
+        ?.where((l) => l['efectiva'] != false)
+        .map((l) => l['capa'])
+        .toSet();
+    final solo = layers
+        ?.where(
+          (l) =>
+              l['solo'] == true &&
+              data['music']['layers_enabled'] != false &&
+              (effective?.contains(l['id']) ?? true),
+        )
+        .map((l) => l['id']);
     final duration = (data['duracion_segundos'] as num?)
         ?.toStringAsFixed(2)
         .replaceAll('.', ',');
