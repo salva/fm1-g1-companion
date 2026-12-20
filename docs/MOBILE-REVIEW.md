@@ -21,3 +21,39 @@ Segunda lectura independiente de casos `95c14f9`, plan `691157c` y decisiones
 técnicas `a524b05`: sin nuevos bloqueantes de contrato. Segunda revisión de
 interacción `3b1ee50`: cerrados los cinco hallazgos de diseño. Aún requieren
 evidencia de ejecución los casos de [aceptación](MOBILE-USE-CASES.md).
+
+## R5 · primera auditoría de implementación
+
+| Riesgo hallado | Corrección y comprobación |
+|---|---|
+| Una URI preexistente con tamaño desconocido podría truncarse | `a80d25c`: exigir destino de tamaño cero, cancelar con incertidumbre si el proveedor se bloquea, limitar adjuntos. |
+| Compartir un JSON no autorizado por la ABI | `feb1852`, `0a35b89`: doble comprobación al elegir y al preparar. El selector alternativo aplica la misma barrera. |
+| Reproducir demasiado pronto al cancelar; acumulación de WAV | `9957e83`: serializar la espera cancelable, eliminar solicitudes abandonadas y limitar caché. |
+| El historial verificaba sólo BIN en un par BIN + JSON | `2524c37`: cotejar la referencia compuesta al abrir y editar. |
+| Retroceso silencioso al recuperar árbol; reanudación durante cierre USB | `00206f5`: propagar aviso y recuperar al terminar el cierre. |
+| Texto grande ocultaba la repetición y la búsqueda | Transporte completo desplazable cuando falta altura; barra compacta sobre área segura en edición. |
+
+### Reproducir sin instrumento
+
+Desde la raíz, tras [preparar Android](ANDROID.md), con `TMPDIR` privado:
+
+```sh
+source ~/Android/fm1-env.sh
+cargo build --locked --release --lib --bin fm1-h1
+demo=$(mktemp -d)
+python3 tools/mobile_demo.py "$demo/Bruma.json"
+export FM1_BRUMA="$demo/Bruma.json"
+(cd mobile && flutter test --no-pub)
+bash mobile/build-android.sh x86_64
+adb -s emulator-5556 install -r mobile/build/app/outputs/flutter-apk/app-x86_64-release.apk
+adb -s emulator-5556 push "$FM1_BRUMA" /sdcard/Download/
+adb -s emulator-5556 shell am start -n com.example.fm1_mobile/.MainActivity
+python3 tools/mobile_avd.py list
+```
+
+Usar un nombre libre en Descargas. Biblioteca → Importar → Bruma.json.
+El fichero sintético debe mostrar 96 BPM, 4/4, ocho partes, cinco capas,
+40 ataques LOOP, 28 notas STEP, 216 ataques MIDI y 40 s en el arreglo.
+Editar → Patrón → Pasos no activa STEP; la activación requiere confirmación.
+Tras una edición, deshacer y editar de nuevo desde el mismo padre, comprobar
+las dos ramas en Historial. Cerrar y abrir de nuevo sin reiniciar la escucha.
