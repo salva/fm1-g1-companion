@@ -1,7 +1,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application
         android:allowBackup="false"
-        android:label="fm1_mobile"
+        android:dataExtractionRules="@xml/exclude_fm1"
+        android:label="FM-1 Companion"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity
