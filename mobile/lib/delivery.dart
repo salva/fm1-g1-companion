@@ -15,7 +15,7 @@ Future<String> deliverFile(
 }) async {
   final ext = file.uri.pathSegments.last.split('.').last.toLowerCase();
   if (privateBackup
-      ? share || ext != 'zip'
+      ? share || !const {'zip', 'bin'}.contains(ext)
       : !const {'mid', 'wav', 'json'}.contains(ext)) {
     return _private;
   }

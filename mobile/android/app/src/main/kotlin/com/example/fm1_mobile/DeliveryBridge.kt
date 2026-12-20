@@ -3,8 +3,13 @@ package com.example.fm1_mobile
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.ClipData
+import android.content.ContentResolver
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import io.flutter.plugin.common.BinaryMessenger
@@ -12,6 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 
 class DeliveryProvider : FileProvider()
 
@@ -19,18 +25,27 @@ private const val CREATE = 0x464d
 private const val CANCELLED = "Cancelado. Tu copia sigue aquí."
 private const val UNCERTAIN = "Destino incierto · puede estar vacío o parcial. Compruébalo antes de repetir. Conservamos la copia privada."
 private const val PRIVATE = "Sólo en privado. Comprueba el espacio y la aplicación de destino."
+private const val IDLE_MS = 60_000L
+private const val NOT_EMPTY = "No se pudo confirmar que el destino esté vacío. No se escribió. Elige un nombre nuevo en otro destino."
+private val providers = deliveryWorkers()
+private val attachments = Executors.newSingleThreadExecutor()
 
 class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "fm1/delivery")
-    private val worker = Executors.newSingleThreadExecutor()
-    private class Job(val source: File, val format: DeliveryFormat, val reply: MethodChannel.Result) {
+    private val main = Handler(Looper.getMainLooper())
+    private val root = File(activity.cacheDir, "fm1-music").canonicalFile
+    private val cache = DeliveryCache(root)
+    private class Job(val source: File, val format: DeliveryFormat, var reply: MethodChannel.Result?) {
         var picking = false
         @Volatile var cancelled = false
+        @Volatile var lastProgress = SystemClock.uptimeMillis()
+        var complete: ((String) -> Unit)? = null
     }
     private var active: Job? = null
     private var dialog: AlertDialog? = null
 
     init {
+        attachments.execute { cache.available(0) }
         channel.setMethodCallHandler { call, result ->
             when {
                 call.method == "space" -> result.success(activity.filesDir.usableSpace)
@@ -41,6 +56,7 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
                     require(listOf(activity.filesDir, activity.noBackupFilesDir, activity.cacheDir)
                         .any { file.path.startsWith(it.canonicalPath + File.separator) })
                     require(file.isFile && file.length() > 0)
+                    require(!file.path.startsWith(root.path + File.separator))
                     val share = requireNotNull(call.argument<Boolean>("share"))
                     val backup = requireNotNull(call.argument<Boolean>("privateBackup"))
                     val job = Job(file, DeliveryFormat.select(file, backup, share), result)
@@ -63,7 +79,10 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
         dialog?.dismiss()
         dialog = null
         active = null
-        job.reply.success(message)
+        main.removeCallbacksAndMessages(job)
+        job.complete = null
+        job.reply?.success(message)
+        job.reply = null
     }
 
     private fun confirmBackup(job: Job) {
@@ -121,14 +140,17 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
         dialog = progress
         progress.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener {
             job.cancelled = true
-            it.isEnabled = false
-            progress.setMessage("Cancelando…")
+            finish(job, if (destination == null) CANCELLED else "Cancelado. $UNCERTAIN")
         }
-        worker.execute {
+        if (destination != null) {
+            saveAsync(job, destination)
+            return
+        }
+        attachments.execute {
             var attachment: File? = null
             val message = try {
-                if (destination == null) {
-                    val dir = File(activity.cacheDir, "fm1-music/${UUID.randomUUID()}")
+                if (cache.available(job.source.length())) {
+                    val dir = File(root, UUID.randomUUID().toString())
                     check(dir.mkdirs())
                     val copy = File(dir, job.format.filename)
                     attachment = copy
@@ -136,18 +158,14 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
                         job.cancelled
                     } == DeliveryCheck.VERIFIED)
                     null
-                } else save(job, destination)
+                } else "Cuota de adjuntos agotada. Guarda el archivo o vuelve a compartir en 24 horas. Tu copia sigue aquí."
             } catch (_: Exception) {
-                if (destination == null) PRIVATE else UNCERTAIN
+                PRIVATE
             }
             activity.runOnUiThread {
                 if (job !== active || job.cancelled || message != null) {
                     attachment?.let(::discardAttachment)
-                    finish(job, when {
-                        !job.cancelled -> message ?: PRIVATE
-                        destination == null -> CANCELLED
-                        else -> "Cancelado. $UNCERTAIN"
-                    })
+                    finish(job, message ?: PRIVATE)
                 } else {
                     try {
                         send(job, checkNotNull(attachment))
@@ -166,30 +184,68 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
         file.parentFile?.delete()
     }
 
-    private fun save(job: Job, uri: Uri): String {
-        val resolver = activity.contentResolver
-        // CREATE_DOCUMENT can also return an existing URI. Never delete on error:
-        // even a zero-length document is not proof of ownership.
-        val metadata = try {
-            resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
-        } catch (_: SecurityException) {
-            null // A write-only grant may also prevent querying metadata.
-        }
-        metadata?.use {
-            val index = it.getColumnIndex(OpenableColumns.SIZE)
-            if (index >= 0 && it.moveToFirst() && !it.isNull(index) && it.getLong(index) > 0) {
-                return "El destino ya contiene datos. Elige un nombre nuevo. Tu copia sigue aquí."
+    private fun saveAsync(job: Job, uri: Uri) {
+        job.lastProgress = SystemClock.uptimeMillis()
+        job.complete = { finish(job, it) }
+        val watchdog = object : Runnable {
+            override fun run() {
+                if (job !== active) return
+                val deadline = job.lastProgress + IDLE_MS
+                if (SystemClock.uptimeMillis() < deadline) {
+                    main.postAtTime(this, job, deadline)
+                } else {
+                    job.cancelled = true
+                    finish(job, "El proveedor no responde. $UNCERTAIN")
+                }
             }
         }
-        val check = deliverStreams(
-            job.source,
-            { checkNotNull(resolver.openOutputStream(uri, "w")) },
-            { checkNotNull(resolver.openInputStream(uri)) },
-        ) { job.cancelled }
-        return when (check) {
-            DeliveryCheck.VERIFIED -> "Verificado por relectura. Tu copia sigue aquí."
-            DeliveryCheck.UNREADABLE -> "Entregado al selector · sin verificar. Tu copia sigue aquí."
-            DeliveryCheck.DIFFERENT -> "La relectura no coincide. $UNCERTAIN"
+        main.postAtTime(watchdog, job, job.lastProgress + IDLE_MS)
+        try {
+            Storage.submit(activity.applicationContext.contentResolver, job, uri, main)
+        } catch (_: RejectedExecutionException) {
+            finish(job, "Hay proveedores bloqueados. $UNCERTAIN")
+        }
+    }
+
+    // A provider can ignore interruption indefinitely. A detached task must
+    // retain neither the Activity nor the Flutter reply after cancellation.
+    private object Storage {
+        fun submit(resolver: ContentResolver, job: Job, uri: Uri, handler: Handler) {
+            providers.execute {
+                val message = try {
+                    save(resolver, job, uri)
+                } catch (_: Exception) {
+                    UNCERTAIN
+                }
+                handler.post { job.complete?.invoke(message) }
+            }
+        }
+
+        private fun save(resolver: ContentResolver, job: Job, uri: Uri): String {
+            // CREATE_DOCUMENT can also return an existing URI. Never delete on error:
+            // even a zero-length document is not proof of ownership.
+            val empty = try {
+                resolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use {
+                    val index = it.getColumnIndex(OpenableColumns.SIZE)
+                    val size = if (index >= 0 && it.moveToFirst() &&
+                        it.getType(index) == Cursor.FIELD_TYPE_INTEGER) it.getLong(index) else null
+                    emptyDocument(size, it.count)
+                }
+            } catch (_: Exception) {
+                false
+            }
+            if (empty != true) return NOT_EMPTY
+            val check = deliverStreams(
+                job.source,
+                { checkNotNull(resolver.openOutputStream(uri, "w")) },
+                { checkNotNull(resolver.openInputStream(uri)) },
+                { job.lastProgress = SystemClock.uptimeMillis() },
+            ) { job.cancelled }
+            return when (check) {
+                DeliveryCheck.VERIFIED -> "Verificado por relectura. Tu copia sigue aquí."
+                DeliveryCheck.UNREADABLE -> "Entregado al selector · sin verificar. Tu copia sigue aquí."
+                DeliveryCheck.DIFFERENT -> "La relectura no coincide. $UNCERTAIN"
+            }
         }
     }
 
@@ -206,9 +262,13 @@ class DeliveryBridge(private val activity: Activity, messenger: BinaryMessenger)
 
     fun dispose() {
         channel.setMethodCallHandler(null)
-        active?.cancelled = true
+        active?.let {
+            it.cancelled = true
+            it.reply = null
+            it.complete = null
+            main.removeCallbacksAndMessages(it)
+        }
         active = null
         dialog?.dismiss()
-        worker.shutdownNow()
     }
 }

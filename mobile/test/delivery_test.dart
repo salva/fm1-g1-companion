@@ -13,22 +13,22 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test(
-    'el ZIP sólo sale por guardado privado; no se envían bytes ni se borra',
-    () async {
-      final calls = <MethodCall>[];
-      messenger.setMockMethodCallHandler(channel, (call) async {
-        calls.add(call);
-        return 'Verificado por relectura';
-      });
-      final dir = await Directory.systemTemp.createTemp();
-      addTearDown(() => dir.delete(recursive: true));
-      final file = await File('${dir.path}/test.zip').writeAsString('original');
+  test('ZIP y BIN sólo salen por guardado privado; no se envían bytes ni se borran', () async {
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      return 'Verificado por relectura';
+    });
+    final dir = await Directory.systemTemp.createTemp();
+    addTearDown(() => dir.delete(recursive: true));
+    for (final ext in ['zip', 'bin']) {
+      calls.clear();
+      final file = await File('${dir.path}/test.$ext')
+          .writeAsString('original');
       for (final backup in [true, false]) {
         await deliverFile(file, share: true, privateBackup: backup);
       }
       await deliverFile(file, share: false, privateBackup: false);
-      await deliverFile(File('test.bin'), share: true, privateBackup: false);
       expect(calls, isEmpty);
       expect(
         await deliverFile(file, share: false, privateBackup: true),
@@ -40,8 +40,8 @@ void main() {
         'privateBackup': true,
       });
       expect(await file.readAsString(), 'original');
-    },
-  );
+    }
+  });
 
   Future<String?>? result;
   Future<void> open(WidgetTester tester, {bool midi = true}) async {
