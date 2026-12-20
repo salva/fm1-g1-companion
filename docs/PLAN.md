@@ -66,6 +66,10 @@ del usuario permanecen locales. Los nombres de comandos nuevos son propuestas.
 
 ## Orden vigente · estudio y conservación
 
+La siguiente iteración de U5 se rige por el [plan móvil](MOBILE-PLAN.md).
+Amplía UC40 con edición no destructiva en teléfono. La evidencia siguiente
+describe el punto de partida y no certifica las nuevas funciones.
+
 ### Evidencia local · 2026-12-20 · hasta `68d6cd2`
 
 * **U1**: estudio Linux integrado. En la aplicación compilada a 1280×720
