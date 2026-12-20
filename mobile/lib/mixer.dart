@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import 'draft_store.dart';
 
 part 'mixer_controls.dart';
 part 'mixer_diagnosis.dart';
@@ -18,6 +21,7 @@ class Mixer extends StatelessWidget {
     required this.revision,
     required this.apply,
     this.output,
+    this.drafts,
   });
 
   final Map<String, dynamic> info;
@@ -25,10 +29,13 @@ class Mixer extends StatelessWidget {
   final String revision;
   final void Function(Map<String, dynamic> action, String title) apply;
   final String? output;
+  final Directory? drafts;
 
   @override
-  Widget build(BuildContext context) =>
-      _Channel(key: ValueKey((revision, layer, section)), mixer: this);
+  Widget build(BuildContext context) => _Channel(
+    key: ValueKey((revision, layer, section, drafts?.path)),
+    mixer: this,
+  );
 }
 
 class _Channel extends StatefulWidget {
@@ -74,7 +81,38 @@ class _ChannelState extends State<_Channel> {
         ? 'Mezcla · Banco ${mixer.info['fx_index'] + 1}'
         : 'Capa ${_id(id)}';
     final title = '$scope · $name';
+    final store = DraftStore(
+      mixer.drafts,
+      [
+        'mixer',
+        mixer.revision,
+        mixer.info['modo'],
+        id,
+        mixer.section,
+        field,
+        index,
+        if (fx) mixer.info['fx_index'],
+        group,
+      ],
+      {'value': '$value'},
+    );
+    final proposedEdit = initial != null && initial != value;
+    final saved = await store.open(
+      context,
+      title,
+      mixer.revision,
+      proposedEdit: proposedEdit,
+    );
+    if (!mounted || saved == null) {
+      _editing = false;
+      return;
+    }
+    final proposed = saved['value'] ?? '${initial ?? value}';
+    if (saved.isEmpty && proposedEdit) {
+      store.update({'value': proposed});
+    }
     final draft = _Draft(
+      store: store,
       title: title,
       base:
           '${mixer.revision} · ${mixer.info['modo']} · parte ${_id(mixer.section)}',
@@ -83,7 +121,7 @@ class _ChannelState extends State<_Channel> {
           : 'LOOP y STEP · todas las vueltas${field == 'part' ? ' · conserva mandos' : ''}',
       current: _current,
       original: value,
-      initial: initial ?? value,
+      initial: proposed,
       palette: field == 'part'
           ? (mixer.info['palette'] as List).cast<_Json>()
           : null,

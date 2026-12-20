@@ -1,6 +1,9 @@
+import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+
+import 'draft_store.dart';
 
 part 'pattern_draft.dart';
 part 'pattern_roll.dart';
@@ -14,11 +17,13 @@ class PatternEditor extends StatefulWidget {
     required this.layer,
     required this.revision,
     required this.apply,
+    this.drafts,
   });
 
   final Map<String, dynamic> info;
   final int layer;
   final String revision;
+  final Directory? drafts;
   final void Function(Map<String, dynamic> action, String title) apply;
 
   @override
@@ -35,6 +40,7 @@ class _PatternEditorState extends State<PatternEditor>
   int tab = 0, step = 0, page = 0;
   int? selected;
   bool listOnly = false;
+  bool opening = false;
   _Json get info => widget.info;
   _Json get music => info['music'];
   int get layer => widget.layer;
@@ -72,17 +78,35 @@ class _PatternEditorState extends State<PatternEditor>
     Map<String, _Field> fields = const {},
     String confirm = 'Aplicar',
     bool inserting = false,
+    Object? source,
     String? Function(_Json)? validate,
     String Function(_Json)? preview,
     required _Json Function(_Json) action,
   }) async {
-    final revision = widget.revision, id = layer;
+    if (opening) return;
+    final revision = widget.revision, id = layer, directory = widget.drafts;
     final activeMode = mode;
-    bool current() => mounted && widget.revision == revision && layer == id;
+    bool current() =>
+        mounted &&
+        widget.revision == revision &&
+        layer == id &&
+        widget.drafts?.path == directory?.path;
+    final initial = {for (final e in fields.entries) e.key: e.value.initial};
+    final store = DraftStore(
+      directory,
+      ['pattern', revision, id, activeMode, inserting, action(initial), source],
+      {for (final e in initial.entries) e.key: '${e.value}'},
+    );
+    opening = true;
+    final saved = await store.open(context, title, revision);
+    opening = false;
+    if (!mounted || !current() || saved == null) return;
     final result = await showDialog<_Json>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _Draft(
+        store: store,
+        saved: saved,
         title: title,
         scope:
             'Revisión $revision · $activeMode activo\n$scope\nTodas sus apariciones en SONG.',
@@ -177,6 +201,7 @@ class _PatternEditorState extends State<PatternEditor>
       'Transponer capa',
       '${owner(layer)} · Sólo $mode${mode == 'STEP' ? ', incluidos los pasos ocultos' : ''}.',
       fields: {'semitones': const _Field('Semitonos', 0, -127, 127)},
+      source: pitches,
       validate: (v) =>
           pitches.any((n) => n + v['semitones'] < 0 || n + v['semitones'] > 127)
           ? 'Alguna altura saldría del rango MIDI 0–127.'
@@ -208,6 +233,7 @@ class _PatternEditorState extends State<PatternEditor>
       'LOOP · ${n == null ? owner(layer) : description(n)}\nFin antes de $ticks ticks.',
       confirm: delete ? 'Borrar' : 'Aplicar',
       inserting: n == null,
+      source: [ticks, n?['release']],
       fields: delete
           ? {}
           : {
@@ -385,6 +411,7 @@ class _PatternEditorState extends State<PatternEditor>
     edit(
       label,
       'STEP · ${info['compas']} · Se conservan las posiciones ocultas. Máximo 64 pasos.',
+      source: [grid, music['bars'], info['compas']],
       fields: {
         key: _Field.choice(label, bars ? music['bars'] : grid, {
           for (final k in options.keys) int.parse(k): bars ? k : '1/$k',
@@ -401,6 +428,7 @@ class _PatternEditorState extends State<PatternEditor>
     edit(
       title,
       'STEP · ${n == null ? 'Libre' : '${owner(id)} · ${_pitch(n['note'])} · Vel. ${n['velocity']}'}',
+      source: n?['part'],
       inserting: n == null,
       confirm: clear
           ? 'Vaciar'

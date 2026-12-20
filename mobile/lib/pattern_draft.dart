@@ -21,6 +21,8 @@ class _Draft extends StatefulWidget {
     required this.preview,
     required this.current,
     required this.inserting,
+    required this.store,
+    required this.saved,
   });
   final String title, scope, confirm;
   final Map<String, _Field> fields;
@@ -28,6 +30,8 @@ class _Draft extends StatefulWidget {
   final String Function(_Json)? preview;
   final bool Function() current;
   final bool inserting;
+  final DraftStore store;
+  final Map<String, String> saved;
   @override
   State<_Draft> createState() => _DraftState();
 }
@@ -35,6 +39,7 @@ class _Draft extends StatefulWidget {
 class _DraftState extends State<_Draft> {
   late final values = <String, String>{
     for (final e in widget.fields.entries) e.key: '${e.value.initial}',
+    ...widget.saved,
   };
   bool get dirty =>
       widget.fields.entries.any((e) => values[e.key] != '${e.value.initial}');
@@ -43,6 +48,7 @@ class _DraftState extends State<_Draft> {
 
   void close([_Json? result]) {
     if (closed) return;
+    widget.store.clear();
     closed = true;
     Navigator.pop(context, result);
   }
@@ -61,18 +67,25 @@ class _DraftState extends State<_Draft> {
         title: const Text('¿Descartar borrador?'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('Seguir editando'),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
             child: const Text('Descartar'),
           ),
+          if (widget.current())
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Aplicar'),
+            ),
         ],
       ),
     );
     discarding = false;
-    if (mounted && discard == true) close();
+    if (!mounted) return;
+    if (discard == true) close();
+    if (discard == false) submit();
   }
 
   void submit() {
@@ -108,6 +121,7 @@ class _DraftState extends State<_Draft> {
 
   void update(String key, String text) => setState(() {
     values[key] = text;
+    if (widget.current()) widget.store.update(values);
     error = null;
   });
 
@@ -172,11 +186,20 @@ class _DraftState extends State<_Draft> {
             Text(widget.title, style: Theme.of(context).textTheme.titleLarge),
             const SizedBox(height: 8),
             Text(widget.scope),
+            if (widget.store.warning case final message?)
+              Semantics(liveRegion: true, child: Text(message)),
             for (final e in widget.fields.entries) ...[
               const SizedBox(height: 12),
               field(e.key, e.value),
             ],
-            if (widget.preview != null)
+            if (widget.preview != null &&
+                widget.fields.entries.every(
+                  (e) =>
+                      e.value.options?.containsKey(
+                        int.tryParse(values[e.key]!),
+                      ) ==
+                      true,
+                ))
               Semantics(
                 liveRegion: true,
                 child: Text(

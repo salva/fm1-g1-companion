@@ -198,10 +198,13 @@ class _Draft extends StatefulWidget {
     required this.flag,
     required this.envelope,
     required this.index,
+    required this.store,
   });
   final String title, base, scope;
   final ValueNotifier<bool> current;
-  final int original, initial;
+  final int original;
+  final String initial;
+  final DraftStore store;
   final List<_Json>? palette;
   final List<String>? options;
   final bool flag;
@@ -213,10 +216,10 @@ class _Draft extends StatefulWidget {
 }
 
 class _DraftState extends State<_Draft> {
-  late final text = TextEditingController(text: '${widget.initial}');
+  late final text = TextEditingController(text: widget.initial);
   String search = '';
   bool leaving = false;
-  int get maximum => (widget.options?.length ?? 101) - 1;
+  int get maximum => widget.flag ? 1 : (widget.options?.length ?? 101) - 1;
   int? get value {
     if (!RegExp(r'^[0-9]+$').hasMatch(text.text)) return null;
     final n = int.tryParse(text.text);
@@ -227,7 +230,19 @@ class _DraftState extends State<_Draft> {
     return n <= maximum ? n : null;
   }
 
-  void select(int n) => setState(() => text.text = '$n');
+  void changed(String value) => setState(() {
+    if (widget.current.value) widget.store.update({'value': value});
+  });
+
+  void select(int n) {
+    text.text = '$n';
+    changed(text.text);
+  }
+
+  void close([int? choice]) {
+    if (widget.current.value) widget.store.clear();
+    Navigator.pop(context, choice);
+  }
 
   @override
   void dispose() {
@@ -272,7 +287,7 @@ class _DraftState extends State<_Draft> {
   @override
   Widget build(BuildContext context) {
     final n = value;
-    final dirty = n != widget.original;
+    final dirty = text.text != '${widget.original}';
     final palette = widget.palette;
     final options = widget.options;
     return ValueListenableBuilder(
@@ -306,6 +321,8 @@ class _DraftState extends State<_Draft> {
                         ),
                         Text('Borrador sobre ${widget.base}'),
                         Text(widget.scope),
+                        if (widget.store.warning case final message?)
+                          Semantics(liveRegion: true, child: Text(message)),
                         if (!current)
                           const Text(
                             'Cambió la revisión o selección. Cierra y vuelve a abrir el ajuste.',
@@ -351,7 +368,7 @@ class _DraftState extends State<_Draft> {
                                     hintText: '0–$maximum',
                                     border: const OutlineInputBorder(),
                                   ),
-                                  onChanged: (_) => setState(() {}),
+                                  onChanged: changed,
                                 ),
                               ),
                               IconButton(
@@ -389,7 +406,7 @@ class _DraftState extends State<_Draft> {
                         child: const Text('Seguir editando'),
                       ),
                     TextButton(
-                      onPressed: () => Navigator.pop(context),
+                      onPressed: () => close(),
                       child: Text(
                         !current
                             ? 'Cerrar'
@@ -400,8 +417,8 @@ class _DraftState extends State<_Draft> {
                     ),
                     if (current)
                       FilledButton(
-                        onPressed: dirty && n != null
-                            ? () => Navigator.pop(context, n)
+                        onPressed: n != widget.original && n != null
+                            ? () => close(n)
                             : null,
                         child: const Text('Aplicar'),
                       ),
