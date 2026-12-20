@@ -178,38 +178,46 @@ class _StepGridState extends State<StepGrid> {
         Text(
           '${widget.count} pasos activos · ${notes.keys.where((k) => k ~/ 8 >= widget.count).length} notas ocultas · 8 posiciones por paso',
         ),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Table(
-            defaultColumnWidth: FixedColumnWidth(
-              64 * MediaQuery.textScalerOf(context).scale(14) / 14,
-            ),
-            defaultVerticalAlignment: TableCellVerticalAlignment.fill,
-            children: [
-              TableRow(
+        LayoutBuilder(
+          builder: (context, box) {
+            final minWidth =
+                52 * MediaQuery.textScalerOf(context).scale(14) / 14;
+            final width = (box.maxWidth / 17)
+                .clamp(minWidth, minWidth * 1.5)
+                .toDouble();
+            return SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Table(
+                defaultColumnWidth: FixedColumnWidth(width),
+                defaultVerticalAlignment: TableCellVerticalAlignment.fill,
                 children: [
-                  for (int j = 0; j <= 16; j++)
-                    TableCell(
-                      verticalAlignment: TableCellVerticalAlignment.middle,
-                      child: Center(
-                        child: Text(j == 0 ? 'Pos.' : '${start + j}'),
-                      ),
+                  TableRow(
+                    children: [
+                      for (int j = 0; j <= 16; j++)
+                        TableCell(
+                          verticalAlignment: TableCellVerticalAlignment.middle,
+                          child: Center(
+                            child: Text(j == 0 ? 'Pos.' : '${start + j}'),
+                          ),
+                        ),
+                    ],
+                  ),
+                  for (int k = 0; k < 8; k++)
+                    TableRow(
+                      children: [
+                        Center(child: Text('${k + 1}')),
+                        for (int j = start; j < start + 16; j++)
+                          TableCell(
+                            verticalAlignment:
+                                TableCellVerticalAlignment.middle,
+                            child: cell(j, k),
+                          ),
+                      ],
                     ),
                 ],
               ),
-              for (int k = 0; k < 8; k++)
-                TableRow(
-                  children: [
-                    Center(child: Text('${k + 1}')),
-                    for (int j = start; j < start + 16; j++)
-                      TableCell(
-                        verticalAlignment: TableCellVerticalAlignment.middle,
-                        child: cell(j, k),
-                      ),
-                  ],
-                ),
-            ],
-          ),
+            );
+          },
         ),
       ],
     );

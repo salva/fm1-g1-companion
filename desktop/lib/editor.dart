@@ -531,25 +531,34 @@ class _EditorState extends State<Editor> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (m['layers_enabled'])
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                for (final l in layers)
-                  SizedBox(
-                    width: 210,
-                    child: panel([
-                      ChoiceChip(
-                        label: Text(name(l)),
-                        selected: l == layer,
-                        onSelected: (_) => setState(() => selected = l['id']),
+          LayoutBuilder(
+            builder: (context, box) {
+              final stripWidth =
+                  (box.maxWidth / (layers.isEmpty ? 1 : layers.length))
+                      .clamp(182.0, 230.0)
+                      .toDouble();
+              return SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final l in layers)
+                      SizedBox(
+                        width: stripWidth,
+                        child: panel([
+                          ChoiceChip(
+                            label: Text(name(l)),
+                            selected: l == layer,
+                            onSelected: (_) =>
+                                setState(() => selected = l['id']),
+                          ),
+                          channel(l, vertical: true),
+                        ]),
                       ),
-                      channel(l, vertical: true),
-                    ]),
-                  ),
-              ],
-            ),
+                  ],
+                ),
+              );
+            },
           )
         else
           const Text('Capas desactivadas'),
