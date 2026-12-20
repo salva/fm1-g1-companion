@@ -7,6 +7,7 @@ import 'abi.dart';
 import 'help.dart';
 import 'library.dart';
 import 'session.dart';
+import 'pocket.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,6 +37,7 @@ class Companion extends StatefulWidget {
 
 class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   int page = 0;
+  int layer = 0, section = 1;
   bool busy = false, loading = false;
   String message = '', filter = '';
   List<File> files = [];
@@ -132,6 +134,10 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     if (!restoring) session.save(Stage.idle, selected: file, hash: hash);
     current = file;
     song = result;
+    if (!restoring || layer == 0) {
+      layer = (result.info['song']['capas'] as List).firstOrNull?['capa'] ?? 0;
+      section = 1;
+    }
     diagnostic = 'Copia validada';
     message = '';
   }
@@ -223,10 +229,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
-    theme: ThemeData(
-      colorSchemeSeed: const Color(0xff00695c),
-      scaffoldBackgroundColor: const Color(0xffeff1ed),
-    ),
+    theme: pocketTheme(),
     home: Scaffold(
       bottomNavigationBar: NavigationBar(
         selectedIndex: page,
@@ -248,7 +251,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
               children: [
                 const Expanded(
                   child: Text(
-                    'FM-1 · Prototipo local',
+                    'FM-1   /   Estudio',
                     style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -330,27 +333,29 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
 
   List<Widget> details(Map<String, dynamic> info) {
     final data = info['song'];
-    final parts = data['SONG']['capas_por_parte'] as List;
     return [
-      Text('${name(current!)} · ${take(current!)}'),
+      Plate(data, name(current!).split('.').first, 'Toma ${take(current!)}'),
+      const SizedBox(height: 12),
+      Tape(
+        data: data,
+        layer: layer,
+        section: section,
+        pick: (l, j) => setState(() {
+          layer = l;
+          section = j;
+        }),
+      ),
+      const SizedBox(height: 12),
+      Text(
+        '${data["notas_bucle"]} ataques LOOP   ·   ${data["notas_STEP"]} notas STEP',
+      ),
+      const Divider(height: 24),
       Text(switch (info['origin']) {
         'project' => 'Proyecto H1 validado',
         'image_checked' => 'Imagen con integridad comprobada',
         _ => 'Imagen sin referencia',
       }),
-      Text(
-        '${data['modo']} · ${data['bpm']} BPM · ${data['compas']} · ${data['duracion_segundos'].toStringAsFixed(2)} s',
-      ),
       const Text('Audio pendiente de validación.'),
-      Text(
-        data['SONG']['activo'] ? 'SONG activo' : 'Una vuelta · SONG inactivo',
-      ),
-      for (final (i, ids) in parts.indexed)
-        Text('Parte ${i + 1} · Capas: ${ids.isEmpty ? "—" : ids.join(", ")}'),
-      for (final layer in data['capas'])
-        Text(
-          'Capa ${layer['capa']} · ${layer['instrumento'] ?? "Desconocido"} · ${layer['notas']} notas',
-        ),
       Text(
         'MIDI tipo 1 · 96 PPQ · ${info['tracks']} pistas · ${info['attacks']} ataques. Sin timbres ni efectos H1. Puede redondear tiempos y repetir canales tras 15 pistas musicales.',
       ),
