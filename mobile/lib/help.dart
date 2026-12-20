@@ -7,7 +7,7 @@ const _profile = 'H1 144e131';
 void showHelp(BuildContext context, String stage) {
   final diagnostic =
       'FM-1 móvil $_version · ABI 1 · Perfil $_profile\n'
-      'Estado: $stage\nUSB y audio no disponibles. '
+      'Estado: $stage\n'
       'Comprueba permisos, espacio y la copia privada antes de reintentar.';
   showModalBottomSheet<void>(
     context: context,
@@ -62,9 +62,14 @@ void showHelp(BuildContext context, String stage) {
             style: TextStyle(fontWeight: FontWeight.bold),
           ),
           const Text(
-            'MIDI contiene el arreglo, no el sonido H1. JSON conserva ajustes y campos adicionales. '
+            'MIDI contiene el arreglo, no el sonido H1. Usa WAV para guardar la mezcla y JSON para seguir editando. '
+            'Guarda aparte una copia privada antes de desinstalar. No compartas la imagen de flash como música. '
             'El selector puede entregar el archivo a otro proveedor. No podemos verificar su recepción. '
             'Si la entrega se interrumpe, revisa el destino antes de repetir.',
+          ),
+          const Text('Estudio', style: TextStyle(fontWeight: FontWeight.bold)),
+          const Text(
+            'Elige una parte y una capa. La cinta muestra qué capas pertenecen al arreglo. Solo tiene prioridad sobre SONG y SONG sobre silencio. Cambiar notas modifica todas las vueltas del patrón. El historial conserva las ramas al deshacer y volver a editar.',
           ),
           const Text(
             'Primera copia de H1',

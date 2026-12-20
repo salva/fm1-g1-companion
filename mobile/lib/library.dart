@@ -425,6 +425,7 @@ class Library {
   }
 
   Future<bool> export(Song song, bool midi) async {
+    if (midi ? song.midi.isEmpty : !song.canShareProject) throw AbiError(-6);
     final bytes = midi ? song.midi : song.project;
     final dir = await root.createTemp('export-');
     try {
