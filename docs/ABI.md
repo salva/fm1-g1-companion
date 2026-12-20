@@ -122,8 +122,10 @@ y `proyecto.mid` de la misma toma, privados y sólo leídos.
   FFI, cambio de huella, resultado tardío descartado, aviso de entrega
   pendiente y copia del diagnóstico con portapapeles simulado. No se midieron
   fugas ni se probaron diálogos nativos reales ni terminación forzada por el SO.
-* [Android x86_64 y ARM64](ANDROID.md): preparación de compilación y prueba
-  sintética. APK, mínimo efectivo y ejecución en AVD pendientes de licencia SDK.
+* [Android x86_64 y ARM64](ANDROID.md): APK release separados, mínimo 24.
+  En AVD x86_64 Android 15 se verificaron FFI, selectores, recuperación
+  tras suspensión y cierre forzado, y exportaciones idénticas a Linux con
+  datos sintéticos. ARM64 sólo compilado y empaquetado.
 * iOS físico **pendiente**: requiere macOS/Xcode, firma y Rust
   `aarch64-apple-ios`. Plantilla iOS 15; `FM1.xcconfig` apunta a la biblioteca
   estática release y retiene símbolos para `DynamicLibrary.process()`.

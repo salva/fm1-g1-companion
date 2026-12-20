@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -43,6 +44,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   Library get library => widget.library;
   late Session session;
   bool suspended = false, resumePending = false;
+  Completer<void>? pickerResume;
   int generation = 0;
   String warning = '', diagnostic = 'Inicio';
 
@@ -57,6 +59,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   void dispose() {
     generation++;
     WidgetsBinding.instance.removeObserver(this);
+    pickerResume?.complete();
     library.abi.cancel();
     super.dispose();
   }
@@ -65,6 +68,8 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && suspended) {
       suspended = false;
+      pickerResume?.complete();
+      pickerResume = null;
       if (busy) {
         resumePending = true;
       } else {
@@ -135,6 +140,18 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     files = await library.entries();
   }
 
+  // Android may deliver the picker result before Activity.onResume.
+  Future<T> pickInForeground<T>(Future<T> result) async {
+    try {
+      return await result;
+    } finally {
+      if (mounted && suspended) {
+        pickerResume = Completer<void>();
+        await pickerResume!.future;
+      }
+    }
+  }
+
   Future<void> task(Future<void> Function() action, {bool clear = true}) async {
     if (busy || suspended) return;
     setState(() {
@@ -177,7 +194,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
       diagnostic = Stage.importing.label;
       session.save(Stage.importing);
     }
-    final file = existing ?? await library.pick();
+    final file = existing ?? await pickInForeground(library.pick());
     if (!mounted) return;
     if (file == null) {
       session.save(Stage.idle);
@@ -193,7 +210,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     final stage = midi ? Stage.midi : Stage.project;
     diagnostic = stage.label;
     session.save(stage);
-    final saved = await library.export(song!, midi);
+    final saved = await pickInForeground(library.export(song!, midi));
     if (!mounted) return;
     session.save(Stage.idle);
     message = saved

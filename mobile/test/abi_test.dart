@@ -80,6 +80,9 @@ Uint8List image() {
 
 class TestLibrary extends Library {
   TestLibrary(super.root, super.abi);
+  final selection = Completer<File?>();
+  @override
+  Future<File?> pick() => selection.future;
   @override
   Future<List<File>> entries() async => [File('${root.path}/bajo.bin')];
   @override
@@ -259,6 +262,27 @@ void main() {
       expect(copied, preview);
     },
   );
+
+  testWidgets('El selector devuelve la copia antes de reanudar Android', (
+    tester,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+    final lib = TestLibrary(dir, abi);
+    await tester.pumpWidget(Companion(lib));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Importar'));
+    suspend(tester);
+    lib.selection.complete(file);
+    await tester.pump();
+    expect(Session(dir).restore([file]), isNull);
+    resume(tester);
+    await tester.pumpAndSettle();
+    expect(Session(dir).restore([file])?.path, file.path);
+    expect(find.textContaining('120 BPM'), findsOneWidget);
+    expect(find.textContaining('interrumpida'), findsNothing);
+  });
 
   testWidgets('Una validación tardía no confirma una sesión tras suspender', (
     tester,

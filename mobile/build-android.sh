@@ -24,6 +24,8 @@ lib=libfm1_h1.so
 install -Dm755 "target/$target/release/$lib" "mobile/android/app/src/main/jniLibs/$abi/$lib"
 
 cd mobile
-flutter build apk --release --target-platform "$platform"
-apk=build/app/outputs/flutter-apk/app-release.apk
-unzip -tq "$apk" "lib/$abi/$lib" "lib/$abi/libflutter.so" "lib/$abi/libapp.so"
+# --target-platform alone still includes libdartjni.so for other ABIs.
+flutter build apk --release --target-platform "$platform" --split-per-abi
+apk=build/app/outputs/flutter-apk/app-$abi-release.apk
+unzip -tq "$apk" "lib/$abi/$lib" "lib/$abi/libflutter.so" "lib/$abi/libapp.so" "lib/$abi/libdartjni.so"
+[[ $(unzip -Z1 "$apk" | awk -F/ '$1=="lib" {print $2}' | sort -u) == "$abi" ]]
