@@ -26,6 +26,7 @@ class RenderService : Service() {
         when (message.what) {
             START_RENDER -> {
                 if (request != null || id == null || !Regex("request-[a-zA-Z0-9_-]+").matches(id)) {
+                    android.util.Log.e("FM1Render","Rejected request envelope")
                     terminate()
                 } else {
                     start(id, message.replyTo)
@@ -51,10 +52,14 @@ class RenderService : Service() {
         main.postDelayed({ terminate() }, 15 * 60_000L)
         Thread(null, {
             val name = runCatching {
-                val dir = File(filesDir, "fm1/render-v1/$id")
-                check(dir.canonicalFile == dir && dir.isDirectory)
+                // Android can alias /data/user/0 and /data/data. Resolve the
+                // OS-owned base first, then forbid links within our subtree.
+                val dir = File(filesDir.canonicalFile, "fm1/render-v1/$id")
+                check(dir.canonicalFile == dir)
+                require(dir.isDirectory)
                 render(dir.path)
-            }.getOrNull()
+            }.onFailure { android.util.Log.e("FM1Render","Worker failed: ${it.javaClass.simpleName}") }.getOrNull()
+            if (name == null) android.util.Log.e("FM1Render","No verified WAV returned")
             main.post {
                 // Stay alive until the client has received the reply and unbound.
                 main.postDelayed({ terminate() }, 5_000)

@@ -11,6 +11,19 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(target_os = "android")]
+fn stage(label: &'static std::ffi::CStr) {
+    #[link(name = "log")]
+    unsafe extern "C" {
+        fn __android_log_write(priority: i32, tag: *const i8, text: *const i8) -> i32;
+    }
+    unsafe {
+        __android_log_write(3, c"FM1Render".as_ptr().cast(), label.as_ptr().cast());
+    }
+}
+#[cfg(not(target_os = "android"))]
+fn stage(_: &'static std::ffi::CStr) {}
+
 static CANCEL: AtomicBool = AtomicBool::new(false);
 
 fn cancelled() -> bool {
@@ -45,6 +58,7 @@ fn verify(path: &Path, frames: u64) -> Result<[u8; 32]> {
 }
 
 fn prepare(request: &Path) -> Result<String> {
+    stage(c"Reading snapshot");
     let cache = request.parent().unwrap();
     let path = request.join("project.json");
     ensure!(path.symlink_metadata()?.is_file());
@@ -52,6 +66,7 @@ fn prepare(request: &Path) -> Result<String> {
     const LIMIT: u64 = 4 << 20;
     File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
     ensure!(bytes.len() as u64 <= LIMIT && !cancelled());
+    stage(c"Validating project");
     let input = RenderInput::build(&serde_json::from_slice(&bytes)?)?;
     let song = input.song()?;
     let frames = song.frames();
@@ -78,12 +93,14 @@ fn prepare(request: &Path) -> Result<String> {
         }
     }
     ensure!(!cancelled());
+    stage(c"Rendering H1");
     let partial = request.join("audio.partial");
     let mut output = BufWriter::with_capacity(65536, File::create_new(&partial)?);
     music::wav_until(&song, &mut output, cancelled)?;
     output.flush()?;
     output.get_ref().sync_all()?;
     drop(output);
+    stage(c"Verifying WAV");
     let hash = verify(&partial, frames)?;
     let pending = request.join("hash.partial");
     let mut file = File::create_new(&pending)?;
