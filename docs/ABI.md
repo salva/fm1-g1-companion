@@ -1,6 +1,6 @@
 # U5 · ABI C v1 y ensayo móvil
 
-Prototipo **offline**. [Cabecera](../include/fm1.h), [implementación](../src/abi.rs)
+Estudio **offline**. [Cabecera](../include/fm1.h), [implementación](../src/abi.rs)
 y [consumidor Dart FFI](../mobile/lib/abi.dart). El proceso Flutter llama a
 Rust directamente. No necesita instalar la CLI, Python ni un servidor.
 
@@ -83,8 +83,8 @@ editar, pero impiden entregar ese JSON. Para MIDI exigir `Song.midi.isNotEmpty`
 independientemente del permiso de proyecto.
 
 Integridad de imagen no acredita origen ni identidad de unidad. La aplicación
-importa un archivo por vez (máximo 4 MiB), por lo que un BIN suelto no tiene
-referencia externa; para conservar el par usar ZIP. Cada copia tiene directorio
+admite un BIN suelto sin referencia externa, un par explícito BIN + JSON,
+un ZIP o un proyecto musical. Cada copia tiene directorio
 privado propio y se conserva aunque falle la conversión. Se ignoran `.partial`.
 La exportación pasa sólo el archivo elegido al selector tras escribirlo en
 privado. No certifica recepción ni durabilidad en el proveedor.

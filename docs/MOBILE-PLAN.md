@@ -1,9 +1,13 @@
 # FM‑1 en el teléfono · plan de ejecución
 
 Punto de partida: `6756c52`, [pantallas del prototipo](android-capturas/android.png).
-El APK importa, valida y entrega MIDI/JSON. «Escucha» todavía no reproduce.
+En ese prototipo el APK importaba, validaba y entregaba MIDI/JSON sin reproducir.
 La edición móvil amplía el alcance original de UC40; no cambia el proyecto
 `fm1-companion/song/1`, la interpretación H1, ni habilita escritura en el FM‑1.
+
+**Resultado Android:** R0–R3 integrados, R4 disponible para enumeración y
+ensayo de laboratorio. R5 documenta [pruebas y excepciones](ANDROID.md)
+y [revisiones](MOBILE-REVIEW.md). La prueba física sigue abierta.
 
 ## Decisiones y dependencias
 

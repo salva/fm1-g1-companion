@@ -33,6 +33,18 @@ evidencia de ejecución los casos de [aceptación](MOBILE-USE-CASES.md).
 | Retroceso silencioso al recuperar árbol; reanudación durante cierre USB | `00206f5`: propagar aviso y recuperar al terminar el cierre. |
 | Texto grande ocultaba la repetición y la búsqueda | Transporte completo desplazable cuando falta altura; barra compacta sobre área segura en edición. |
 
+### Segunda revisión y regresiones de integración
+
+La revisión independiente de la ventana y capturas no identificó P0/P1
+pendientes en su alcance. Se renovó la captura del patrón tras corregir
+el solapamiento con la barra de Android. La prueba integrada reprodujo
+dos problemas que los widgets aislados no detectaban: claves de scroll
+compartidas con la ficha de origen y pérdida del formulario al aparecer
+un aviso de borrador con el teclado abierto (`ba3ad93`, `88debbd`).
+El AVD también reveló dos alias de la ruta privada de Android: resolver
+la raíz del sistema antes de validar el subdirectorio corrigió el render
+(`0e8fd81`). Véanse [resultados y límites por caso](ANDROID.md).
+
 ### Reproducir sin instrumento
 
 Desde la raíz, tras [preparar Android](ANDROID.md), con `TMPDIR` privado:

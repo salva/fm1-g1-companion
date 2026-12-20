@@ -1,6 +1,49 @@
 # Android · ensayo offline en Linux x86_64
 
-## Estado · 2026-12-20
+## Estudio R1–R5 · 2026-12-20
+
+Android 15 API 35 x86_64, APK release actualizado con `install -r` sin
+borrar tomas. [Bruma](../tools/mobile_demo.py) es sintética. Capturas del
+[transporte](android-capturas/audio.png), [patrón y salida](android-capturas/patterns.png)
+y [mezcla con historial](android-capturas/mezcla.png). No se distribuye
+la referencia privada. ARM64: compilación y empaquetado, sin ejecución.
+
+| Casos | Evidencia y límites |
+|---|---|
+| M01–05 | AVD: importación, actualización y reapertura. Flutter/FFI: par BIN + JSON, migración, huellas y colecciones. Sin traslado entre teléfonos físicos. |
+| M06–09 | AVD sin FM‑1. Pruebas de protocolo, tramas y cancelación. [G1](MOBILE-G1.md) restringido a laboratorio: faltan permisos, desconexiones y autoguardado reales. |
+| M10 | Pruebas de separación BIN/ZIP frente a entrega musical. Pendiente comprobar segundo soporte físico. |
+| M11–14 | AVD: selección de capa, parte y reproducción H1. Flutter y JVM: transporte, interrupción y diagnóstico. Sin certificación acústica, llamada, auriculares o Bluetooth. |
+| M15–20 | Widgets y FFI: tempo, swing, LOOP, transposición, STEP y compás 7/8. AVD: navegación entre patrones. |
+| M21–24 | AVD: duplicar y excluir. FFI: hasta 16 partes, Solo, volumen, reasignación, K1–4, ADSR, LFO y FX. |
+| M25–26 | AVD: r2 y r3 desde r1, cierre forzado, recuperación de ambas y vuelta al original. Widgets: borradores numéricos, teclado y descarte. |
+| M27–30 | AVD: SAF local, relectura y comparación con Linux. Pruebas de bloqueo JSON y entrega incierta. Pendientes proveedores remotos. |
+| M31–32 | Pruebas de recuperación, filtrado y entrega individual. Pendiente receptor externo instrumentado y caducidad en teléfono. |
+| M33–35 | Widgets de estudio a 320×640 al 200 %, 360×720 y 640×320 con teclado. Pendientes tableta, multiventana, lector, teclado físico, contraste y movimiento reducido reales. |
+
+Bruma r1, 96 BPM, 40 s, 216 ataques MIDI. SHA-256 de los ficheros completos
+en Descargas, idénticos al resultado de `fm1-h1 export` en Linux x86_64:
+
+* WAV, 10 584 068 bytes: `e0acce93bb9f4f6f64a1bf9dc8e3746af373913f3e185a57e09fb768a403852a`.
+* MIDI, 1 818 bytes: `980e42c9c4200651dabc4a9e43a8573b02079b2c13d509a80060a9403b760e77`.
+
+El banco `mobile/test_driver/render_stress.dart` (`dfe5339`) pasó 100 ciclos
+A→B→A, 300 renders sin caché, 10 cancelaciones y 10 proyectos inválidos.
+Compara SHA-256 de PCM no silencioso. Para repetir, tras compilar x86_64,
+desde `mobile/` y con el paquete de ensayo ausente, usar:
+
+```sh
+ORG_GRADLE_PROJECT_fm1Stress=true flutter build apk --release --target-platform android-x64 --split-per-abi -t test_driver/render_stress.dart
+adb -s emulator-5556 install build/app/outputs/flutter-apk/app-x86_64-release.apk
+adb -s emulator-5556 shell am start -W -n com.example.fm1_mobile.stress/com.example.fm1_mobile.MainActivity
+adb -s emulator-5556 logcat -m 1 -e 'FM1_STRESS (PASS|FAIL)' -T 1
+```
+
+El banco tiene otro ID y directorio. **Recompilar la aplicación normal**
+con `bash mobile/build-android.sh x86_64` desde la raíz antes de distribuir:
+Flutter reutiliza el nombre del archivo APK.
+
+## Ensayo inicial del prototipo · 2026-12-20
 
 SDK de usuario con cmdline-tools de Google (13114758), platform-tools
 37.0.3, emulador 37.3.10, JDK 21, Flutter 3.50.3 y Rust 1.93.1. Sólo
