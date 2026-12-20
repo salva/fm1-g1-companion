@@ -28,7 +28,48 @@ copias y los demás formatos. Un fallo de interpretación conserva la captura.
 Si el proveedor no permite releer la entrega, informar de entrega al sistema
 sin afirmar integridad remota. Nunca reintentar operaciones externas al volver.
 
+## Cobertura y responsables de integración
+
+| Casos | Entrega y frontera | Regresión obligatoria |
+|---|---|---|
+| M01–05, M10 | R1, archivo privado y catálogo; R2, salida privada separada | Migrar sin inventar procedencia; preservar el original aunque la conversión falle. Verificar par y comparar imágenes. |
+| M06–09 | R4, transporte de plataforma y protocolo; habilitación física aparte | Sin transmisión al enumerar; no aceptar sesión distinta, lectura parcial ni cierre sin confirmar. |
+| M11–14 | R1, resumen y capas; R2, transporte; R3, diagnóstico | La navegación no cambia la música. Distinguir posición de escucha, parte seleccionada y máscara almacenada. |
+| M15–21 | R3, secuencias, LOOP, STEP y SONG | Un cambio validado por confirmación. Sin mutación por zoom, navegación ni cancelación. |
+| M22–26 | R3, mezcla, sonido e historial | Reasignación en ambos patrones; Solo efectivo. Rama anterior disponible tras cierre. Distinguir borradores y cambios confirmados. |
+| M27–32 | R2, exportador y selector; R1–4, sesión y diagnóstico | Releer entrega privada antes de delegar. No repetir tras suspensión. No compartir flash ni rutas mediante el flujo musical. |
+| M33–35 | Todas las vistas, revisión transversal en R5 | Alternativas a gestos, selección persistente, texto al 200 %, objetivos de 48, foco y lector. |
+
+El coordinador integra navegación, invalidación al suspender, selección y
+gestión de tareas. Los módulos de plataforma no abren rutas de Flutter ni
+deciden qué revisión está activa. Cada hoja de edición trabaja sobre una
+revisión identificada y devuelve una propuesta; el coordinador la rechaza
+si la sesión cambió. Las operaciones que cambian de aplicación se registran
+antes de invocar el selector y no se confunden con una confirmación de salida.
+
 ## Evidencia
+
+Condiciones añadidas en la revisión adversarial de `6756c52`:
+
+1. R1: conservar por ocasión la primera huella con su procedencia; en la
+   migración etiquetar la primera lectura local, no retrotraer su fecha.
+   Alterar A con otro JSON válido, abrir B y volver a A: detectar el cambio.
+   Un índice roto no impide reconstruir tomas. Un fallo de MIDI no impide
+   consultar el documento ni preparar audio.
+2. R2: volver a validar el JSON que se entrega (límite 4 MiB tras serializar);
+   tratar extensiones no reconocidas como contenido no revisado. WAV por
+   bloques, sin un `Uint8List` de toda la mezcla. Exigir igualdad PCM exacta
+   en la misma arquitectura/configuración; registrar diferencias entre
+   arquitecturas sin asumir equivalencia. Usar [banco C](FIDELITY.md).
+   Invalidar también inicio de reproducción pendiente al perder foco.
+3. R3: la publicación de la revisión precede al avance del puntero; interrumpir
+   antes y después, recuperar la última íntegra y las ramas. Un aviso de destino
+   incierto sobre A sobrevive a abrir B y reiniciar hasta reconocimiento explícito.
+4. R4: cubrir identidad insuficiente, ocupado, duplicación de página, CRC y
+   pérdida del último ACK incluso al 100 %. La activación física requiere
+   el recorrido de autoguardado de M06–10 en placa separada.
+5. R5: añadir 320 dp, teclado visible y 16 partes. Dejar constancia por caso
+   y plataforma del resultado real y de las verificaciones pendientes.
 
 Usar datos sintéticos, sólo el emulador seleccionado y un directorio temporal
 privado para las pruebas. No guardar datos del usuario en Git ni borrar el AVD.
