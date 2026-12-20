@@ -122,16 +122,17 @@ que requieran volver a programar la página.
 - `ROOT`: ID propio que ordena las versiones de su clave. Hasta 64 B de
   metadatos (versión del formato de aplicación, longitud total, CRC del
   contenido lógico, número de fragmentos, resumen y nombre corto UTF‑8)
-  y hasta 14 descriptores de 12 B: ID de fragmento (8), longitud lógica
-  (2), número de páginas (1), códec (1). Tamaño almacenado por suma de
-  longitudes de páginas. Modo en línea para contenidos de hasta 168 B,
-  por ejemplo ajustes pequeños. `DELETE`: ID nuevo y clave, sin datos.
-- El máximo lógico por fragmento es 1856 B; fichero de hasta 25 984 B.
-  Limitar el formato musical a **24 KiB sin comprimir**, no a un tamaño
-  medio esperado. Una pieza máxima ocupa 106 páginas de datos y una raíz
-  si se empaqueta de forma densa (14 fragmentos, último de 448 B).
-  Validar este límite con el secuenciador antes de congelarlo. Recursos
-  mayores se dividen por banco o instrumento en la construcción del firmware.
+  y hasta 15 descriptores de 11 B: ID de fragmento (8), longitud lógica
+  (2), número de páginas (1). Sin selector de códec. Tamaño almacenado por
+  suma de longitudes de páginas. Modo en línea de hasta 168 B solo para
+  ajustes sin compresión. `DELETE`: ID nuevo y clave, sin datos.
+- El máximo físico por fragmento es 1856 B. Para clases comprimidas limitar
+  la entrada a 1640 B y exigir que el compresor elegido garantice una salida
+  de hasta 1856 B, incluidos relleno y terminación (§7). Para las demás,
+  admitir 1856 B de entrada. Limitar el formato musical a **24 KiB sin
+  comprimir**: 15 fragmentos densos, el último de 1616 B. Validar estos
+  límites antes de congelar el formato. Dividir recursos mayores por banco
+  o instrumento en el ordenador antes de subirlos.
 
 **Orden de publicación:** un solo escritor. Consumir las páginas de cada
 sector en orden ascendente. Los ID no dependen de la dirección ni de cuándo
@@ -152,7 +153,7 @@ si no, montar en solo lectura y conservar la imagen.
    reprograma si no se puede acreditar que quedó virgen.
 3. Por clave elegir la publicación válida de ID mayor, independientemente de
    la posición física. `DELETE` oculta todas las anteriores. Para `ROOT`,
-   validar límites, ordinales, códecs, suma de tamaños, descompresión acotada
+   validar clase, límites, ordinales, suma de tamaños, descompresión acotada
    y CRC lógico. Si una raíz publicada íntegra ha perdido datos, señalar
    corrupción, congelar las escrituras y ofrecer rescatar una versión
    verificable anterior al usuario; nunca recuperar cruzando un borrado.
@@ -262,18 +263,18 @@ montar automáticamente si no se puede demostrar la seguridad del reciclaje.
 
 Cada raíz, lápida, intención y cola incompleta reduce el espacio útil. No
 anunciar el techo como espacio de usuario. Para el dimensionamiento, reservar
-**dos sectores preparados** para reciclaje y **107 páginas programables**
+**dos sectores preparados** para reciclaje y **121 páginas programables**
 para sustituir `work/current` en el peor caso, además de su copia vigente.
-Son reservas lógicas rotatorias. Una canción sin comprimir de 24 KiB exige
-`ceil(24576/232) + 1 = 107` páginas. Si el serializador deja huecos, cobrar
-el coste real y volver a empaquetar densamente antes de superar ese límite.
+Son reservas lógicas rotatorias. Aunque la compresión aumente el tamaño,
+una canción de 24 KiB ocupa como máximo `15 × 8 + 1 = 121` páginas.
+Si el serializador deja huecos, reagrupar antes de superar 15 fragmentos.
 
 El margen de GC tiene que sobrevivir también a la fragmentación: dejar al
 menos **4 páginas no vivas por sector en promedio** (ocupación viva máxima
-`10*N` páginas, contando raíces, lápidas y un trabajo completo de 107 páginas,
+`10*N` páginas, contando raíces, lápidas y un trabajo completo de 121 páginas,
 aunque hoy sea pequeño). Es un límite inicial conservador, no una prueba
 de latencia. Con todos los sectores utilizables, el presupuesto para el resto
-es `10*N - 107`: 383 o 903 páginas, respectivamente, antes de descontar
+es `10*N - 121`: 369 o 889 páginas, respectivamente, antes de descontar
 ajustes, recursos y sus raíces. Confirmar progreso con simulación adversaria.
 
 Antes de una operación ordinaria comprobar **ambas** condiciones:
@@ -294,14 +295,38 @@ fijo de canciones. Recalcular tras cortes, sectores retirados y cambios de mapa.
 
 ## 7. Compresión y tiempo real
 
-- Por fragmento: `RAW` obligatorio o compresión sin pérdidas opcional
-  (evaluar Heatshrink). Escoger comprimido solo si ahorra páginas completas
-  y cabe en el presupuesto temporal. Datos y autoguardado comparten lector;
-  autoguardado puede elegir `RAW`. No comprimir encima de ADPCM.
-- Las muestras se codifican fuera del aparato. Su representación sonora y
+La clase de la clave determina la representación, tanto en el firmware como
+en el Companion. La política forma parte de la versión del formato:
+
+| Clase | Compresión de G1FS |
+|---|---|
+| `work/current`, `songs/*`, `presets/*`, `resources/*` | Siempre, con el mismo compresor sin pérdidas |
+| `system/settings` | Nunca |
+| `samples/*` | Nunca: conservar exactamente los bytes subidos |
+| Metadatos de G1FS | Nunca |
+
+Un algoritmo y un conjunto de parámetros para todo G1FS v1, pendientes de
+elegir antes de publicar el formato. La API no acepta opciones de compresión.
+No decidir por tamaño, ahorro, tiempo disponible ni contenido. Si el
+compresor falla, abortar la escritura conservando la versión anterior;
+no guardar en crudo como alternativa. Cambiar la política o el algoritmo
+requiere otra versión del formato. Solo compartir fragmentos entre clases
+de representación compatible; el GC copia los bytes sin recodificarlos.
+
+Comprimir cada fragmento de las clases indicadas de forma independiente
+para conservar las actualizaciones parciales. Probar la cota de expansión
+del algoritmo incluso para datos incompresibles: por ejemplo, 9 bits por
+literal para 1640 B son 1845 B antes de cualquier sobrecoste adicional.
+Si la cota completa no cabe, revisar geometría y reservas antes de fijar v1.
+La descompresión debe producir exactamente la longitud lógica declarada.
+
+- El ordenador codifica el audio **antes de la subida**. El Companion
+  publica el banco ya comprimido; G1FS lo almacena y devuelve byte por byte.
+  Su CRC lógico se calcula sobre el banco recibido, no sobre PCM. Solo el
+  motor de sonido decodifica las muestras al reproducirlas. Su formato y
   su estado de bucle pertenecen al banco, no al sistema de ficheros. Para
   audio, fijar los bancos al preparar el instrumento y construir una tabla
-  RAM de páginas físicas por desplazamiento lógico. Datos `RAW` densos,
+  RAM de páginas físicas por desplazamiento lógico. Datos del banco densos,
   acceso acotado al cruzar 232 B. Ninguna búsqueda de directorio, asignación,
   CRC de fichero ni descompresión general en la interrupción. Liberar los
   bancos cuando no haya voces ni lectores; si el coste de lectura fragmentada
