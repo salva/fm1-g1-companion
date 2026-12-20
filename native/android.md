@@ -11,8 +11,9 @@ final wav = await renderer.prepare(library.root, song.project);
 // Pasar el mismo File a escucha y entrega. No moverlo ni borrarlo.
 ```
 
-En suspensión o al cambiar de revisión llamar a `renderer.cancel()` y esperar
-la resolución de la preparación anterior antes de volver a preparar. El
+En suspensión o al cambiar de revisión llamar a `renderer.cancel()`. Se puede
+volver a preparar inmediatamente: la nueva petición espera la muerte del
+trabajador y la limpieza anterior. También se puede cancelar esa espera. El
 cancelado devuelve `PlatformException(code: 'cancelled')`. Al cerrar, llamar
 a `renderer.dispose()`. Canal `fm1/render`; sólo Android.
 
@@ -21,8 +22,14 @@ viajan por Binder el identificador de directorio y el nombre del resultado.
 El proceso privado comprueba el proyecto y verifica formato, cuadros, tamaño
 RIFF y SHA-256 aun en aciertos de caché. La clave incluye versión de render,
 MASTER, revisión H1, arquitectura y bytes del proyecto. El sello se publica
-al final. Una pareja incompleta se regenera. No hay desalojo automático;
-limpiar sólo sin consumidores activos y con el servicio detenido.
+al final. Una pareja incompleta se regenera. Antes y después de preparar,
+limitar a 6 WAV y 256 MiB por orden de uso (fecha del sello), excepto los
+protegidos: resultado entrante y último WAV entregado por cada `H1Render`
+vivo hasta su sustitución o `dispose()`. Mantener el bloqueo de la sesión
+durante la entrega; los adjuntos del proveedor están fuera de esta caché.
+Antes de crear una petición se retiran directorios propios de más de una
+hora sin enlaces, actividad reciente ni ficheros ajenos. Pruebas desde
+`mobile/`: `flutter test --no-pub test/render_test.dart`.
 
 El hilo principal del servicio recibe cancelación durante `wav_until` y
 fuerza la salida a los 500 ms si sigue vivo. Límites: 15 s para conectar,
