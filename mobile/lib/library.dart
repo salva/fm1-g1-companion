@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -9,6 +10,11 @@ class Library {
   final Directory root;
   final Abi abi;
   Library(this.root, this.abi);
+
+  Future<String> fingerprint(File file) async {
+    if (await file.length() > 4 * 1024 * 1024) throw AbiError(-4);
+    return (await sha256.bind(file.openRead()).single).toString();
+  }
 
   static Future<Library> open() async {
     final support = await getApplicationSupportDirectory();

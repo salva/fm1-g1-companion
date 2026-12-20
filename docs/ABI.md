@@ -49,8 +49,37 @@ importa un archivo por vez (máximo 4 MiB), por lo que un BIN suelto no tiene
 referencia externa; para conservar el par usar ZIP. Cada copia tiene directorio
 privado propio y se conserva aunque falle la conversión. Se ignoran `.partial`.
 La exportación pasa sólo el archivo elegido al selector tras escribirlo en
-privado. No certifica recepción ni durabilidad en el proveedor. Sin recuperación
-transaccional, limpieza tras caída ni migración de biblioteca en este ensayo.
+privado. No certifica recepción ni durabilidad en el proveedor.
+
+## Sesión y ciclo de vida de `mobile/`
+
+La aplicación mantiene `session-v1.json` en su raíz privada. Registra la
+última toma validada (identificador relativo y SHA-256) y la etapa pendiente
+antes de importar, validar o exportar JSON/MIDI. Escribe un temporal con
+`flush` y lo renombra en el mismo directorio. Sólo confirma otra toma tras
+comprobar la huella antes y después de abrirla con la ABI. La recuperación
+busca el identificador entre las copias enumeradas sin seguir enlaces: el
+contenido del registro no se usa como ruta. Un registro ilegible, una copia
+ausente o una huella distinta requieren elegir la copia manualmente.
+
+Al arrancar o regresar de `hidden`/`paused`/`detached` se reabre la última
+toma íntegra por FFI. Al suspender, se retira la ficha, se solicita cancelar
+la validación y se invalidan resultados anteriores, incluso si ya salieron
+del hilo Rust. Si hay tarea, se espera su fin antes de recuperar. No se
+interrumpe un selector nativo al perder foco: puede ser el propio diálogo
+del sistema. Si queda una etapa sin confirmar tras reiniciar, aparece un
+aviso; una exportación incierta exige revisar el destino. No se repiten
+entregas ni importaciones automáticamente.
+
+**Ayuda y avisos** funciona sin red: explica recuperación, primera copia
+externa, límites al compartir, licencia MIT y créditos H1. El diagnóstico
+se previsualiza antes de copiar y sólo usa versión, perfil, etapa, código
+local y orientación; no adjunta nombres, rutas, contenido ni mensajes del SO.
+
+Alcance: una instancia local. No hay arbitraje entre procesos, sincronización
+del directorio frente a pérdida eléctrica, recuperación del diálogo externo,
+limpieza tras caída ni migración de biblioteca. No se conserva el historial
+de tareas, el filtro ni el desplazamiento al reiniciar.
 
 ## Reproducir en Linux
 
@@ -81,14 +110,18 @@ y `proyecto.mid` de la misma toma, privados y sólo leídos.
 
 * Linux x64, Cargo 1.93.1, Flutter 3.50.3 / Dart 3.14.3. Pruebas Rust con y
   sin `midir`, cliente C (100 cancelaciones y cierres, lectura, capacidad
-  insuficiente y cancelación tardía), análisis Flutter, tres pruebas Flutter
+  insuficiente y cancelación tardía), análisis Flutter, seis pruebas Flutter
   y paquete release correctos. Biblioteca del paquete idéntica a la ensayada.
   100 ciclos Dart → ABI alternando BIN sintético y JSON, comparando ficha,
   proyecto y MIDI, más reapertura tras error. Widget 360×800: navegación,
   búsqueda y apertura real por FFI. Referencia local: ZIP y revisión producen
   ficha y MIDI idénticos, también frente al SMF de CLI. Modelo musical igual
   tras interpretar el campo opcional `bars` ausente en el proyecto antiguo
-  desde H1SG. No se midieron fugas ni se probaron diálogos nativos reales.
+  desde H1SG. Se probó relectura del registro con temporales, corrupción
+  y ausencia de archivo, suspensión simulada en Flutter con revalidación
+  FFI, cambio de huella, resultado tardío descartado, aviso de entrega
+  pendiente y copia del diagnóstico con portapapeles simulado. No se midieron
+  fugas ni se probaron diálogos nativos reales ni terminación forzada por el SO.
 * Android ARM64 **pendiente**: faltan cmdline-tools; requiere NDK y Rust
   `aarch64-linux-android`. Preparar `libfm1_h1.so` en
   `mobile/android/app/src/main/jniLibs/arm64-v8a/` antes de empaquetar.

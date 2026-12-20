@@ -1,14 +1,18 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/services.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fm1_mobile/abi.dart';
 import 'package:fm1_mobile/library.dart';
 import 'package:fm1_mobile/main.dart';
+import 'package:fm1_mobile/session.dart';
 import 'package:material_ui/material_ui.dart';
 
 // H1: one 96-tick pass, C4 played for half of it.
@@ -78,6 +82,36 @@ class TestLibrary extends Library {
   TestLibrary(super.root, super.abi);
   @override
   Future<List<File>> entries() async => [File('${root.path}/bajo.bin')];
+  @override
+  Future<String> fingerprint(File file) async =>
+      sha256.convert(file.readAsBytesSync()).toString();
+}
+
+// Hold a real native result across a lifecycle transition.
+class DelayedAbi extends Abi {
+  DelayedAbi()
+    : super(library: DynamicLibrary.open('../target/release/libfm1_h1.so'));
+  final release = Completer<void>();
+  bool ready = false;
+  @override
+  Future<Song> load(String path) async {
+    final song = await super.load(path);
+    ready = true;
+    await release.future;
+    return song;
+  }
+}
+
+void suspend(WidgetTester tester) {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+}
+
+void resume(WidgetTester tester) {
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+  tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
 }
 
 void main() {
@@ -126,6 +160,123 @@ void main() {
       expect(equals(old['music']).matches(fresh['music'], {}), isTrue);
     });
   }
+
+  test(
+    'Reinicio: sólo una toma enumerada y completa puede recuperarse',
+    () async {
+      final dir = await Directory.systemTemp.createTemp();
+      addTearDown(() => dir.delete(recursive: true));
+      final lib = Library(dir, abi);
+      final take = await dir.createTemp('take-');
+      final source = await File('${take.path}/bajo.bin').writeAsBytes(image());
+      await File('${take.path}/data.partial').writeAsString('incompleta');
+      final digest = await lib.fingerprint(source);
+      final checkpoint = Session(dir)
+        ..save(Stage.idle, selected: source, hash: digest);
+      checkpoint.save(Stage.midi);
+      await File('${dir.path}/session-v1.json.partial').writeAsString('{');
+      final entries = await lib.entries();
+      expect(entries.single.path, source.path);
+      final restored = Session(dir);
+      expect(restored.restore(entries)?.path, source.path);
+      expect(restored.stage, Stage.midi);
+      expect(restored.digest, digest);
+      await source.delete();
+      final empty = await lib.entries();
+      expect(() => Session(dir).restore(empty), throwsA(isA<MissingTake>()));
+      final record = File('${dir.path}/session-v1.json');
+      await record.writeAsString(
+        jsonEncode({
+          'v': 1,
+          'stage': 'idle',
+          'take': '../fuera.bin',
+          'sha256': digest,
+        }),
+      );
+      expect(() => Session(dir).restore(entries), throwsA(isA<MissingTake>()));
+      await record.writeAsString('{');
+      expect(() => Session(dir).restore(entries), throwsFormatException);
+    },
+  );
+
+  testWidgets(
+    'Restaura, no repite entregas y bloquea copias cambiadas tras suspensión',
+    (tester) async {
+      final dir = Directory.systemTemp.createTempSync();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+      final lib = TestLibrary(dir, abi);
+      Session(
+        dir,
+      ).save(Stage.project, selected: file, hash: await lib.fingerprint(file));
+      await tester.pumpWidget(Companion(lib));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Destino incierto'), findsOneWidget);
+      expect(find.textContaining('120 BPM'), findsOneWidget);
+      await tester.tap(find.text('Entendido'));
+      await tester.pumpAndSettle();
+      final session = Session(dir)..restore([file]);
+      expect(session.stage, Stage.idle);
+      suspend(tester);
+      resume(tester);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('reabierta y validada'), findsOneWidget);
+      expect(find.textContaining('120 BPM'), findsOneWidget);
+      suspend(tester);
+      file.writeAsBytesSync(image()..[0] = 42);
+      resume(tester);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('falta o cambió'), findsOneWidget);
+      expect(find.text('Exportar MIDI'), findsNothing);
+      await tester.tap(find.byTooltip('Ayuda y avisos'));
+      await tester.pumpAndSettle();
+      final preview = tester
+          .widgetList<SelectableText>(find.byType(SelectableText))
+          .first
+          .data!;
+      expect(preview, contains('ABI 1'));
+      expect(preview, isNot(contains('bajo.bin')));
+      expect(preview, isNot(contains(dir.path)));
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      await tester.tap(find.text('Copiar diagnóstico'));
+      await tester.pumpAndSettle();
+      expect(copied, preview);
+    },
+  );
+
+  testWidgets('Una validación tardía no confirma una sesión tras suspender', (
+    tester,
+  ) async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+    final delayed = DelayedAbi();
+    await tester.pumpWidget(Companion(TestLibrary(dir, delayed)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('bajo.bin'));
+    for (var i = 0; i < 100 && !delayed.ready; i++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(delayed.ready, isTrue);
+    suspend(tester);
+    resume(tester);
+    delayed.release.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Validación interrumpida'), findsOneWidget);
+    expect(Session(dir).restore([file]), isNull);
+    await tester.tap(find.text('bajo.bin'));
+    await tester.pumpAndSettle();
+    expect(Session(dir).restore([file])?.path, file.path);
+    expect(find.textContaining('120 BPM'), findsOneWidget);
+  });
 
   testWidgets('360×800, búsqueda y navegación sin dispositivo', (tester) async {
     tester.view.physicalSize = const Size(360, 800);

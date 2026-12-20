@@ -3,7 +3,9 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'abi.dart';
+import 'help.dart';
 import 'library.dart';
+import 'session.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,16 +41,21 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   File? current;
   Song? song;
   Library get library => widget.library;
+  late Session session;
+  bool suspended = false, resumePending = false;
+  int generation = 0;
+  String warning = '', diagnostic = 'Inicio';
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    task(refresh);
+    recover(startup: true);
   }
 
   @override
   void dispose() {
+    generation++;
     WidgetsBinding.instance.removeObserver(this);
     library.abi.cancel();
     super.dispose();
@@ -56,24 +63,100 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused && loading) library.abi.cancel();
+    if (state == AppLifecycleState.resumed && suspended) {
+      suspended = false;
+      if (busy) {
+        resumePending = true;
+      } else {
+        recover();
+      }
+    } else if (!suspended &&
+        (state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.paused ||
+            state == AppLifecycleState.detached)) {
+      suspended = true;
+      generation++;
+      library.abi.cancel();
+      setState(() {
+        song = null;
+        current = null;
+      });
+    }
+  }
+
+  void recover({bool startup = false, String previous = ''}) => task(() async {
+    message = '';
+    session = Session(library.root);
+    diagnostic = 'Recuperación';
+    await refresh();
+    if (!mounted || suspended) return;
+    File? file;
+    try {
+      file = session.restore(files);
+    } finally {
+      warning = session.stage.warning;
+    }
+    if (file != null) {
+      await validate(file, restoring: true);
+      if (startup) page = 2;
+      message = 'Última copia reabierta y validada.';
+    }
+    if (previous.isNotEmpty) message = '$previous $message';
+  }, clear: false);
+
+  Future<void> validate(File file, {bool restoring = false}) async {
+    final token = generation;
+    void check() {
+      if (!mounted || suspended || token != generation) throw AbiError(2);
+    }
+
+    check();
+    if (!restoring) session.save(Stage.checking);
+    diagnostic = restoring ? 'Recuperación' : 'Validación';
+    setState(() {
+      loading = true;
+      message = 'Validando copia privada…';
+    });
+    final hash = await library.fingerprint(file);
+    check();
+    if (restoring && hash != session.digest) throw const MissingTake();
+    final result = await library.abi.load(file.path);
+    check();
+    if (hash != await library.fingerprint(file)) throw const MissingTake();
+    check();
+    if (!restoring) session.save(Stage.idle, selected: file, hash: hash);
+    current = file;
+    song = result;
+    diagnostic = 'Copia validada';
+    message = '';
   }
 
   Future<void> refresh() async {
     files = await library.entries();
   }
 
-  Future<void> task(Future<void> Function() action) async {
-    if (busy) return;
+  Future<void> task(Future<void> Function() action, {bool clear = true}) async {
+    if (busy || suspended) return;
     setState(() {
       busy = true;
-      message = '';
+      if (clear) {
+        message = '';
+        warning = '';
+      }
     });
     try {
       await action();
     } on AbiError catch (e) {
-      message = '$e Comprueba el original y vuelve a abrirlo.';
+      diagnostic += ' · ABI ${e.code}';
+      message = '$e Comprueba la copia en Biblioteca y vuelve a abrirla.';
+    } on MissingTake {
+      diagnostic = 'Copia ausente o modificada';
+      message = 'La copia falta o cambió. No se recuperó la sesión. Elige otra copia en Biblioteca.';
+    } on FormatException {
+      diagnostic = 'Registro de sesión ilegible';
+      message = 'Sesión dañada. Las copias siguen en Biblioteca. Abre una para iniciar otra sesión.';
     } catch (_) {
+      diagnostic += ' · error local';
       message = 'No se pudo completar la operación. Comprueba espacio y permisos. Revisa el destino antes de reintentar.';
     } finally {
       if (mounted) {
@@ -81,28 +164,38 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
           busy = false;
           loading = false;
         });
+        if (resumePending && !suspended) {
+          resumePending = false;
+          if (song == null) recover(previous: message);
+        }
       }
     }
   }
 
   void open([File? existing]) => task(() async {
+    if (existing == null) {
+      diagnostic = Stage.importing.label;
+      session.save(Stage.importing);
+    }
     final file = existing ?? await library.pick();
-    if (file == null || !mounted) return;
-    if (existing == null) await refresh();
     if (!mounted) return;
-    setState(() {
-      loading = true;
-      message = 'Validando copia privada…';
-    });
-    final result = await library.abi.load(file.path);
-    current = file;
-    song = result;
-    message = '';
+    if (file == null) {
+      session.save(Stage.idle);
+      return;
+    }
+    if (existing == null) await refresh();
+    if (!mounted || suspended) return;
+    await validate(file);
     page = 2;
   });
 
   void save(bool midi) => task(() async {
+    final stage = midi ? Stage.midi : Stage.project;
+    diagnostic = stage.label;
+    session.save(stage);
     final saved = await library.export(song!, midi);
+    if (!mounted) return;
+    session.save(Stage.idle);
     message = saved
         ? 'Entregado al selector. Destino sin verificar.'
         : 'Exportación cancelada. Se conserva la copia privada.';
@@ -134,16 +227,43 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-              'FM-1 · Prototipo local',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'FM-1 · Prototipo local',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                Builder(
+                  builder: (context) => IconButton(
+                    tooltip: 'Ayuda y avisos',
+                    onPressed: () => showHelp(context, diagnostic),
+                    icon: const Icon(Icons.help_outline),
+                  ),
+                ),
+              ],
             ),
+            if (warning.isNotEmpty)
+              Semantics(liveRegion: true, child: Text(warning)),
+            if (warning.isNotEmpty)
+              TextButton(
+                onPressed: busy
+                    ? null
+                    : () => task(() async {
+                        session.save(Stage.idle);
+                      }),
+                child: const Text('Entendido'),
+              ),
             if (busy) const LinearProgressIndicator(),
             if (message.isNotEmpty)
               Semantics(liveRegion: true, child: Text(message)),
             if (loading)
               OutlinedButton(
-                onPressed: () => library.abi.cancel(),
+                onPressed: () {
+                  generation++;
+                  library.abi.cancel();
+                },
                 child: const Text('Cancelar validación'),
               ),
             if (page == 0) ...[
@@ -218,14 +338,14 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
         'MIDI tipo 1 · 96 PPQ · ${info['tracks']} pistas · ${info['attacks']} ataques. Sin timbres ni efectos H1. Puede redondear tiempos y repetir canales tras 15 pistas musicales.',
       ),
       FilledButton(
-        onPressed: busy ? null : () => save(true),
+        onPressed: busy || warning.isNotEmpty ? null : () => save(true),
         child: const Text('Exportar MIDI'),
       ),
       const Text(
-        'El proyecto incluye componentes y ajustes H1. No incluye la imagen de flash.',
+        'El proyecto incluye componentes y ajustes H1 y conserva campos adicionales del JSON. Revisa su contenido antes de compartir.',
       ),
       OutlinedButton(
-        onPressed: busy ? null : () => save(false),
+        onPressed: busy || warning.isNotEmpty ? null : () => save(false),
         child: const Text('Exportar JSON'),
       ),
     ];
