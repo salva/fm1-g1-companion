@@ -11,8 +11,10 @@ import 'session.dart';
 import 'editor.dart';
 import 'library.dart';
 import 'capture.dart';
+import 'capture_recovery.dart';
 import 'history.dart';
 import 'delivery.dart';
+import 'help.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -26,21 +28,24 @@ void main(List<String> args) => runApp(
 );
 
 class Studio extends StatefulWidget {
-  const Studio(this.initial, {super.key});
+  const Studio(this.initial, {super.key, this.openSession});
   final String? initial;
+  final Session? openSession;
   @override
   State<Studio> createState() => _StudioState();
 }
 
 class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Session? session;
-  Process? player, transfer;
+  Process? player;
   CaptureJob? job;
   bool busy = false;
+  String? incident;
   double? progress;
   @override
   void initState() {
     super.initState();
+    session = widget.openSession;
     WidgetsBinding.instance.addObserver(this);
     if (widget.initial != null) {
       work(() => load(File(widget.initial!).absolute.path));
@@ -49,10 +54,34 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
-    if (job != null) {
-      message(
-        'Espera a que termine la descarga o cancela la lectura antes de cerrar.',
+    if (job case final task?) {
+      final phase = task.stage;
+      final cancel = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text(phase.label),
+          content: const Text(
+            'Espera al resultado antes de cerrar. Los archivos ya publicados se conservan.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Esperar'),
+            ),
+            if (phase == CaptureStage.reading || task.canOmit)
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(
+                  phase == CaptureStage.reading
+                      ? 'Cancelar lectura'
+                      : 'Omitir proyecto',
+                ),
+              ),
+          ],
+        ),
       );
+      if (mounted && job == task && cancel == true && phase == task.stage)
+        setState(task.cancel);
       return AppExitResponse.cancel;
     }
     stop();
@@ -88,13 +117,20 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     try {
       await action();
     } catch (e) {
+      incident = job != null
+          ? 'transfer'
+          : switch (e) {
+              FormatException() => 'format',
+              FileSystemException() => 'file',
+              StateError() => 'revision',
+              _ => 'other',
+            };
       message('$e');
     } finally {
       if (mounted) {
         setState(() {
           busy = false;
           job = null;
-          transfer = null;
           progress = null;
         });
       }
@@ -108,6 +144,11 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> recover() async {
     final restored = await recoverSession(context);
     if (restored != null) session = restored;
+  }
+
+  Future<void> recoverTransfers() async {
+    final path = await recoverCaptures(context);
+    if (path != null && mounted) await load(path);
   }
 
   Future<void> revision({bool redo = false}) async {
@@ -179,7 +220,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (ports.where((p) => p == port).length != 1) {
       throw Exception('Puertos indistinguibles. Conecta un solo FM-1.');
     }
-    final info = jsonDecode(await run(['info', '--port', port]));
+    final info = jsonDecode(await run(['info', '--exact', '--port=$port']));
     if (!mounted) return;
     final compatible =
         info['flash_read'] == true &&
@@ -198,7 +239,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               if (compatible)
                 'Sólo lectura · 1 MiB. Detén la interpretación y espera al autoguardado. Se lee lo guardado; no podemos confirmar cambios en memoria.'
               else
-                'Sin lectura completa compatible. Conserva la imagen original antes de cambiar el firmware.',
+                firstBackupGuide,
             ].join('\n\n'),
           ),
         ),
@@ -230,17 +271,18 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final base = '$folder/FM-1-${DateTime.now().millisecondsSinceEpoch}';
     final task = CaptureJob(base, withProject);
     setState(() => job = task);
-    await task.execute(
-      download: () => download(task, port),
+    await task.start(
+      port,
+      info,
       refresh: () {
-        if (mounted) setState(() {});
+        if (mounted) setState(() => progress = task.progress);
       },
     );
     final exists = await File(task.zip).exists();
+    if (task.failure != null) incident = 'transfer';
     if (!mounted) return;
     setState(() {
       job = null;
-      transfer = null;
       progress = null;
     });
     final open = await showDialog<bool>(
@@ -306,41 +348,6 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
         'Se ha comprobado la selección en memoria. No se envían datos al FM-1.',
       ].join('\n\n'),
     );
-  }
-
-  Future<void> download(CaptureJob task, String port) async {
-    final p = await Process.start(cli, ['dump', task.zip, '--port', port]);
-    setState(() {
-      transfer = p;
-      progress = 0;
-    });
-    final output = p.stdout.drain<void>();
-    final errors = StringBuffer();
-    await for (final line
-        in p.stderr.transform(utf8.decoder).transform(const LineSplitter())) {
-      final match = RegExp(r'^(\d+) KiB /').firstMatch(line);
-      if (match != null) {
-        if (mounted) {
-          setState(() {
-            progress = int.parse(match[1]!) / 1024;
-            if (progress == 1 && task.stage == CaptureStage.reading) {
-              task.stage = CaptureStage.publishing;
-            }
-          });
-        }
-      } else {
-        errors.writeln(line);
-      }
-    }
-    await output;
-    final code = await p.exitCode;
-    if (mounted) {
-      setState(() {
-        transfer = null;
-        progress = null;
-      });
-    }
-    if (code != 0) throw Exception(errors.toString().trim());
   }
 
   Future<void> play() async {
@@ -453,10 +460,13 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                           for (final label in [
                             'Abrir biblioteca',
                             'Recuperar sesión',
+                            'Recuperar capturas',
                             'Añadir copia',
                             'Verificar copia',
                             'Simular restauración',
                             if (s != null) 'Simular sólo canción',
+                            'Primera copia de H1',
+                            'Diagnóstico',
                             'Créditos',
                           ])
                             PopupMenuItem(value: label, child: Text(label)),
@@ -468,6 +478,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               if (path != null) await load(path);
                             case 'Recuperar sesión':
                               await recover();
+                            case 'Recuperar capturas':
+                              await recoverTransfers();
                             case 'Añadir copia':
                               await collect(context);
                             case 'Verificar copia':
@@ -476,6 +488,14 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               await compare(context);
                             case 'Simular sólo canción':
                               await simulateSong();
+                            case 'Primera copia de H1':
+                              await report(
+                                context,
+                                'Preservación inicial',
+                                preservationGuide,
+                              );
+                            case 'Diagnóstico':
+                              await showDiagnostic(context, s, incident);
                             case 'Créditos':
                               final text = await run(['credits']);
                               if (context.mounted) {
@@ -505,27 +525,17 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                 Wrap(
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
-                    Text(task.stage.label),
-                    if (task.stage == CaptureStage.reading && transfer != null)
+                    Semantics(liveRegion: true, child: Text(task.stage.label)),
+                    if (task.stage == CaptureStage.reading)
                       TextButton(
-                        onPressed: () => setState(() {
-                          task.stage = CaptureStage.cancelling;
-                          task.omitProject = true;
-                          transfer?.kill(ProcessSignal.sigint);
-                        }),
+                        onPressed: () => setState(task.cancel),
                         child: Text(
                           'Cancelar lectura · ${((progress ?? 0) * 1024).round()} / 1024 KiB',
                         ),
                       ),
-                    if (task.withProject &&
-                        !task.omitProject &&
-                        [
-                          CaptureStage.publishing,
-                          CaptureStage.checking,
-                        ].contains(task.stage))
+                    if (task.canOmit)
                       TextButton(
-                        onPressed: () =>
-                            setState(() => task.omitProject = true),
+                        onPressed: () => setState(task.cancel),
                         child: const Text('Omitir proyecto'),
                       ),
                   ],
@@ -533,23 +543,31 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               if (s == null)
                 Expanded(
                   child: Center(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const Icon(Icons.piano_outlined, size: 80),
-                        const Text(
-                          'Abre una canción o descarga tu FM-1',
-                          style: TextStyle(fontSize: 24),
-                        ),
-                        const Text(
-                          'Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN',
-                        ),
-                        OutlinedButton.icon(
-                          onPressed: busy ? null : () => work(recover),
-                          icon: const Icon(Icons.history),
-                          label: const Text('Recuperar sesión'),
-                        ),
-                      ],
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.piano_outlined, size: 80),
+                          const Text(
+                            'Abre una canción o descarga tu FM-1',
+                            style: TextStyle(fontSize: 24),
+                          ),
+                          const Text(
+                            'Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN',
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: busy ? null : () => work(recover),
+                            icon: const Icon(Icons.history),
+                            label: const Text('Recuperar sesión'),
+                          ),
+                          TextButton(
+                            onPressed: busy
+                                ? null
+                                : () => work(recoverTransfers),
+                            child: const Text('Recuperar capturas'),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 )
