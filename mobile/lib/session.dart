@@ -5,6 +5,9 @@ enum Stage {
   idle('Sin tarea'),
   importing('Importación'),
   checking('Validación'),
+  wav('Exportación WAV'),
+  backup('Copia privada'),
+  sharing('Compartir'),
   midi('Exportación MIDI'),
   project('Exportación JSON');
 
@@ -15,7 +18,7 @@ enum Stage {
     importing => 'Importación interrumpida. Busca la copia privada en Biblioteca antes de repetir.',
     checking =>
       'Validación interrumpida. Vuelve a abrir la copia desde Biblioteca.',
-    midi || project =>
+    midi || project || wav || backup || sharing =>
       '$label interrumpida. Destino incierto: compruébalo antes de repetir. No se reenviará automáticamente.',
   };
 }
@@ -27,6 +30,37 @@ class Session {
   Session(this.root);
 
   File get _record => File('${root.path}/session-v1.json');
+  File get _notice => File('${root.path}/delivery-warning-v1.json');
+  // An interrupted delivery belongs to its original take, not to whichever
+  // take the user next opens. Block further deliveries until acknowledged.
+  String get warning {
+    if (_notice.existsSync()) {
+      try {
+        final obj = jsonDecode(_notice.readAsStringSync());
+        final kind = Stage.values.byName(obj['stage']);
+        return '${kind.warning} · ${obj["id"]}';
+      } catch (_) {
+        return 'Destino incierto. Revisa las entregas antes de repetir.';
+      }
+    }
+    return stage.warning;
+  }
+
+  void remember(Stage kind, String id) {
+    if (_notice.existsSync()) return;
+    final tmp = File('${_notice.path}.partial');
+    tmp.writeAsStringSync(
+      jsonEncode({'stage': kind.name, 'id': id}),
+      flush: true,
+    );
+    tmp.renameSync(_notice.path);
+  }
+
+  void acknowledge() {
+    save(Stage.idle);
+    if (_notice.existsSync()) _notice.deleteSync();
+  }
+
   Stage stage = Stage.idle;
   String? _id;
   String? digest;
@@ -42,6 +76,11 @@ class Session {
       throw const FormatException();
     }
     stage = Stage.values.byName(obj['stage']);
+    if (stage != Stage.idle &&
+        stage != Stage.checking &&
+        stage != Stage.importing) {
+      remember(stage, 'Entrega anterior');
+    }
     final id = obj['take'], hash = obj['sha256'];
     if (id == null && hash == null) return null;
     if (id is! String ||
