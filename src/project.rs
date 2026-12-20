@@ -10,7 +10,44 @@ use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
 
 const FORMAT: &str = "fm1-companion/song/1";
-const LIMIT: u64 = 4 * 1024 * 1024;
+pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
+
+// Call only after build: it compares the entire music tree with H1's
+// reconstruction and validates the profile, byte arrays and component hash.
+pub(crate) fn shareable(doc: &Value) -> bool {
+    fn fields(v: &Value, names: &[&str]) -> bool {
+        v.as_object()
+            .is_some_and(|o| o.keys().all(|k| names.contains(&k.as_str())))
+    }
+    if !fields(doc, &["format", "music", "source", "h1"])
+        || !fields(&doc["h1"], &["profile", "state", "record", "sha256"])
+    {
+        return false;
+    }
+    let Some(source) = doc.get("source") else {
+        return true;
+    };
+    let state = &source["state"];
+    let record = &source["record"];
+    let sequence = |v: &Value| {
+        v["secuencia"]
+            .as_u64()
+            .is_some_and(|n| n <= u32::MAX as u64)
+    };
+    fields(source, &["sha256", "state", "record"])
+        && source["sha256"]
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        && fields(state, &["offset", "secuencia", "version"])
+        && state["version"] == 9
+        && matches!(state["offset"].as_u64(), Some(0xfc000 | 0xfd000))
+        && sequence(state)
+        && fields(record, &["offset", "secuencia"])
+        && record["offset"]
+            .as_u64()
+            .is_some_and(|n| (0xc8000..0xdc000).contains(&n) && n % 256 == 0)
+        && sequence(record)
+}
 
 fn word(b: &[u8]) -> u16 {
     u16::from_le_bytes([b[0], b[1]])
@@ -409,11 +446,14 @@ fn resize_loop(record: &mut Vec<u8>, split: usize, events: &[Value]) -> Result<u
 
 impl RenderInput {
     pub fn revise(path: &Path, changes: Vec<Change>) -> Result<Value> {
+        Self::revise_doc(Self::read(path)?, changes)
+    }
+
+    pub(crate) fn revise_doc(mut doc: Value, changes: Vec<Change>) -> Result<Value> {
         ensure!(
             (1..=256).contains(&changes.len()),
             "Se necesitan entre 1 y 256 cambios"
         );
-        let mut doc = Self::read(path)?;
         let input = Self::build(&doc)?;
         let current = usize::from(input.state[5]);
         let m = &mut doc["music"];
@@ -538,8 +578,13 @@ impl RenderInput {
 
     pub fn editor_info(&self) -> Result<Value> {
         let song = self.song()?;
+        self.editor_info_with_delivery(crate::music::delivery(&song)?)
+    }
+
+    pub(crate) fn editor_info_with_delivery(&self, delivery: Value) -> Result<Value> {
+        let song = self.song()?;
         let mut info = song.musical_info();
-        info["delivery"] = crate::music::delivery(&song)?;
+        info["delivery"] = delivery;
         info["step_options"] = song.step_options();
         info["music"] = musical(&song);
         info["loop_notes"] = json!(loop_notes(array(&info["music"]["events"])?));
@@ -561,13 +606,23 @@ impl RenderInput {
 
     pub fn read(path: &Path) -> Result<Value> {
         let mut bytes = Vec::new();
-        File::open(path)?.take(LIMIT + 1).read_to_end(&mut bytes)?;
-        ensure!(bytes.len() as u64 <= LIMIT, "Proyecto demasiado grande");
+        File::open(path)?
+            .take(LIMIT as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        ensure!(bytes.len() <= LIMIT, "Proyecto demasiado grande");
         Ok(serde_json::from_slice(&bytes)?)
     }
 
     pub fn edit(path: &Path, layer: u8, transpose: i16, knob: Option<(u8, u8)>) -> Result<Value> {
-        let mut doc = Self::read(path)?;
+        Self::edit_doc(Self::read(path)?, layer, transpose, knob)
+    }
+
+    pub(crate) fn edit_doc(
+        mut doc: Value,
+        layer: u8,
+        transpose: i16,
+        knob: Option<(u8, u8)>,
+    ) -> Result<Value> {
         Self::build(&doc)?;
         ensure!(
             doc["music"]["layers_enabled"] == true,
@@ -615,7 +670,10 @@ impl RenderInput {
     }
 
     pub fn sequence(path: &Path, change: SequenceEdit) -> Result<Value> {
-        let mut doc = Self::read(path)?;
+        Self::sequence_doc(Self::read(path)?, change)
+    }
+
+    pub(crate) fn sequence_doc(mut doc: Value, change: SequenceEdit) -> Result<Value> {
         Self::build(&doc)?;
         let m = &mut doc["music"];
         if let Some(step) = change.step_mode {
@@ -641,7 +699,10 @@ impl RenderInput {
     }
 
     pub fn step(path: &Path, edit: StepEdit) -> Result<Value> {
-        let mut doc = Self::read(path)?;
+        Self::step_doc(Self::read(path)?, edit)
+    }
+
+    pub(crate) fn step_doc(mut doc: Value, edit: StepEdit) -> Result<Value> {
         let input = Self::build(&doc)?;
         let song = input.song()?;
         ensure!(

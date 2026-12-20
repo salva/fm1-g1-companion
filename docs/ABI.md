@@ -17,7 +17,7 @@ Rust directamente. No necesita instalar la CLI, Python ni un servidor.
    o error negativo son terminales estables para un ID abierto. `cancel(id)`
    devuelve el estado: gana si aún no se publicó el terminal al consultar.
    Es cooperativo entre fases; no interrumpe una lectura bloqueada.
-3. Sólo tras `DONE`, `read(id, kind, NULL, 0)` devuelve la longitud. Repetir
+3. Tras `DONE`, `read(id, kind, NULL, 0)` devuelve la longitud. Repetir
    con memoria escribible del llamador y esa capacidad. Devuelve bytes
    copiados, sin terminador. Si falta espacio devuelve `SMALL` sin escribir.
    Es posible repetir la lectura. No se transfieren punteros Rust ni hay que
@@ -29,7 +29,9 @@ Rust directamente. No necesita instalar la CLI, Python ni un servidor.
 
 Errores: `-1` argumento, `-2` ocupado o sin resultado disponible, `-3` ID
 desconocido, `-4` entrada/lectura/integridad, `-5` conversión o validación
-musical, `-6` exportación, `-7` capacidad, `-8` interno. No interpretar texto
+musical, `-6` exportación, `-7` capacidad, `-8` interno, `-9` cambio rechazado.
+Sólo con `-9`, antes de cerrar, `read` permite leer `FM1_EDIT_MESSAGE` (4)
+como UTF-8 para mostrar la causa musical. No interpretar texto
 de diagnóstico ni exponer rutas o componentes en mensajes de error.
 
 ## Datos
@@ -40,9 +42,45 @@ comprobación del JSON vecino si existe para BIN). `project::convert` y
 
 | `kind` | Resultado |
 |---|---|
-| 1 `INFO` | JSON UTF-8 `{v:1, origin, song, attacks, tracks}`. `origin`: `project`, `image_checked` o `image_unchecked`. `song` es `musical_info()` con modo, BPM, compás, duración en segundos, capas y partes. Pistas incluye la de tempo. |
+| 1 `INFO` | JSON UTF-8 `{v:1, origin, song, attacks, tracks, can_share_project}`. `origin`: `project`, `image_checked` o `image_unchecked`. `song` es `editor_info()` con la ficha musical previa más `music`, `delivery`, `step_options`, `loop_notes`, `fx_index` y `palette`. `tracks` incluye tempo; `delivery.midi.tracks` sólo pistas musicales. |
 | 2 `PROJECT` | JSON UTF-8 portable con ajustes y componentes H1. Una entrada JSON se reserializa conservando campos adicionales. |
-| 3 `MIDI` | SMF 1, 96 PPQ, arreglo activo. No conserva sonido H1; posibles redondeos y reutilización de canales después de 15 pistas musicales. |
+| 3 `MIDI` | SMF 1, 96 PPQ, arreglo activo. No conserva sonido H1; posibles redondeos y reutilización de canales después de 15 pistas musicales. Longitud cero si falla la codificación: `Song.midi.isEmpty`, `delivery.midi` nulo y `midi_bytes`, `attacks`, `tracks` a cero. Se mantienen proyecto, ficha y previsión de audio. |
+
+### Edición en memoria · M15–26
+
+`Abi.apply(Uint8List project, Map<String,dynamic> action)` devuelve `Future<Song>`.
+`fm1_v1_apply(project, length, action, action_length)` copia dos JSON UTF-8
+de 1 byte a 4 MiB cada uno antes de volver. Comparte con `open` el único
+trabajo, cancelación, lecturas y cierre. Valida entrada y resultado con el
+adaptador de la CLI; devuelve una revisión completa con `origin: project`.
+No escribe archivos. Si falla el lote se descarta entero. Ejemplos:
+
+```json
+{"op":"revise","changes":[{"op":"mix","layer":1,"volume":80},{"op":"song","enabled":true}]}
+{"op":"sequence","bpm":120,"swing":50,"mode":"step","bars":2,"grid":16}
+{"op":"step","step":1,"slot":1,"layer":1,"note":60,"velocity":99,"clear":false}
+{"op":"transpose","layer":1,"semitones":-2}
+```
+
+`revise` admite de 1 a 256 [Change de la CLI](../src/project.rs).
+`sequence` requiere al menos un ajuste: BPM 40–240, swing 0–100,
+modo `step` o `loop`, compases potencia de dos hasta 128, rejilla 8/16/32.
+`step` activa STEP; paso y posición desde 1 (en `music.steps` desde 0).
+`clear:true` vacía la posición ignorando nota, velocidad y capa. Capa 0
+designa el instrumento actual. `transpose` actúa en el modo elegido.
+
+### Protección de entrega · M27–28
+
+Antes del selector de proyecto exigir `Song.canShareProject`. Sólo se habilita
+para los bytes inmutables de un resultado nativo de hasta 4 MiB cuya relectura
+reproduce el documento validado. La raíz admite `format`, `music`, `h1` y
+`source` opcional. Se compara `music` completo con la reconstrucción H1
+(compatible con `bars` ausente); `h1` sólo admite perfil, estado, registro y
+SHA-256 verificados. `source` admite SHA-256 hexadecimal, `state` y `record`
+con desplazamientos H1 y secuencias de 32 bits, y versión 9 para `state`.
+Los extras que el importador admite se conservan en privado, incluso al
+editar, pero impiden entregar ese JSON. Para MIDI exigir `Song.midi.isNotEmpty`
+independientemente del permiso de proyecto.
 
 Integridad de imagen no acredita origen ni identidad de unidad. La aplicación
 importa un archivo por vez (máximo 4 MiB), por lo que un BIN suelto no tiene
@@ -88,6 +126,7 @@ con escritorio Linux. Ejecutar desde la raíz y después desde `mobile/`:
 
 ```sh
 cargo test --locked --test abi
+cargo test --locked --lib abi::tests
 cargo test --locked --features midir --test abi
 cargo build --locked --release --lib
 cc -Wall -Wextra -Werror -Iinclude tests/abi_client.c -Ltarget/release -lfm1_h1 \
@@ -98,6 +137,7 @@ flutter pub get
 dart format --output=none --set-exit-if-changed lib test
 flutter analyze
 flutter test
+flutter test test/edit_abi_test.dart
 flutter build linux --release
 ```
 
