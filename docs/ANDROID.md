@@ -8,6 +8,12 @@ borrar tomas. [Bruma](../tools/mobile_demo.py) es sintética. Capturas del
 y [mezcla con historial](android-capturas/mezcla.png). No se distribuye
 la referencia privada. ARM64: compilación y empaquetado, sin ejecución.
 
+Código de aplicación `da9b4f4`: análisis Dart limpio, 71 pruebas móviles
+con Bruma y referencia local. Rust: 28 sin MIDI y 33 con `midir`.
+En el AVD, [texto al 200 % y horizontal](android-capturas/acceso.jpg):
+el transporte completo pasa al contenido desplazable y las partes pueden
+leerse como lista. Se restauró la escala 1.0 y la orientación vertical.
+
 | Casos | Evidencia y límites |
 |---|---|
 | M01–05 | AVD: importación, actualización y reapertura. Flutter/FFI: par BIN + JSON, migración, huellas y colecciones. Sin traslado entre teléfonos físicos. |
@@ -26,6 +32,11 @@ en Descargas, idénticos al resultado de `fm1-h1 export` en Linux x86_64:
 
 * WAV, 10 584 068 bytes: `e0acce93bb9f4f6f64a1bf9dc8e3746af373913f3e185a57e09fb768a403852a`.
 * MIDI, 1 818 bytes: `980e42c9c4200651dabc4a9e43a8573b02079b2c13d509a80060a9403b760e77`.
+
+DocumentsUI añadía `.rtx` al indicar `audio/midi` para crear el documento.
+Se comprobó `Bruma-r1.mid` con nombre libre tras cambiar el tipo de creación.
+Si el nombre ya existe, el proveedor puede añadir `(1)` después de `.mid`:
+usar un nombre nuevo. Compartir mantiene `audio/midi`.
 
 El banco `mobile/test_driver/render_stress.dart` (`dfe5339`) pasó 100 ciclos
 A→B→A, 300 renders sin caché, 10 cancelaciones y 10 proyectos inválidos.
