@@ -122,10 +122,8 @@ y `proyecto.mid` de la misma toma, privados y sólo leídos.
   FFI, cambio de huella, resultado tardío descartado, aviso de entrega
   pendiente y copia del diagnóstico con portapapeles simulado. No se midieron
   fugas ni se probaron diálogos nativos reales ni terminación forzada por el SO.
-* Android ARM64 **pendiente**: faltan cmdline-tools; requiere NDK y Rust
-  `aarch64-linux-android`. Preparar `libfm1_h1.so` en
-  `mobile/android/app/src/main/jniLibs/arm64-v8a/` antes de empaquetar.
-  `minSdk` delegado a Flutter, mínimo efectivo por verificar.
+* [Android x86_64 y ARM64](ANDROID.md): preparación de compilación y prueba
+  sintética. APK, mínimo efectivo y ejecución en AVD pendientes de licencia SDK.
 * iOS físico **pendiente**: requiere macOS/Xcode, firma y Rust
   `aarch64-apple-ios`. Plantilla iOS 15; `FM1.xcconfig` apunta a la biblioteca
   estática release y retiene símbolos para `DynamicLibrary.process()`.

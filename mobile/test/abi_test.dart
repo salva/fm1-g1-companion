@@ -127,6 +127,14 @@ void main() {
     expect(a.info['attacks'], 1);
     expect(a.info['song']['duracion_segundos'], 0.5);
     expect(a.midi.take(4), 'MThd'.codeUnits);
+    const output = String.fromEnvironment('FM1_SYNTHETIC');
+    if (output.isNotEmpty) {
+      expect(FileSystemEntity.typeSync(output), FileSystemEntityType.notFound);
+      await Directory(output).create();
+      await bin.copy('$output/prueba.bin');
+      await File('$output/proyecto.json').writeAsBytes(a.project);
+      await File('$output/cancion.mid').writeAsBytes(a.midi);
+    }
     final project = await File('${dir.path}/canción.json')
         .writeAsBytes(a.project);
     for (var i = 0; i < 100; i++) {
