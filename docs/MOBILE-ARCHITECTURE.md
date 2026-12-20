@@ -1,5 +1,28 @@
 # Arquitectura móvil · de la toma a la entrega
 
+## Decisión de integración R0 · prevalece sobre las alternativas de abajo
+
+* Android: servicio privado `:render` de un solo uso, sin modificar H1 ni
+  transformar LLVM. El proceso de la interfaz nunca renderiza. Render local
+  a fichero privado por bloques, un identificador por petición, sin WAV por
+  Binder. Tras resultado o cancelación descartar el proceso completo antes
+  de otro render. En otros hosts la capacidad queda apagada hasta probar su
+  aislamiento. La instrumentación de §1 queda como investigación alternativa.
+* Mantener el registro de trabajos v1 y ampliarlo de forma aditiva con
+  edición e inspección. No se requiere un segundo planificador general v2.
+  `Song.info['song']` lleva `editor_info`; la falta de MIDI se indica aparte.
+  Las propuestas de cambio usan la semántica Rust de §4. La app sólo pasa
+  rutas privadas previamente enumeradas o creadas por ella, nunca URI.
+* Catálogo e historial privados Dart con las garantías de §3 y la estructura
+  `take-*` v1 existente, metadatos separados. No importar `clap` ni duplicar
+  el contenido durante la migración. Integridad de imagen, conversión y
+  edición musical pertenecen a Rust. La persistencia del historial es la
+  autoridad del cursor por toma; `session-v1.json` recuerda la toma raíz.
+* Android posee los selectores y la salida, con canales específicos acotados.
+  El puente de captura de §6 puede usar FFI para el protocolo y un canal de
+  plataforma para los bytes en lugar de JNI. Bloquear lectura pública hasta
+  la prueba física; no bloquear enumeración local sin tráfico.
+
 Propuesta para revisión, 20-12-2026. **Una toma conserva el original; una
 revisión identifica lo que se edita, escucha y exporta.** Flutter coordina
 la sesión; Rust valida y publica archivos privados; Kotlin posee los recursos
