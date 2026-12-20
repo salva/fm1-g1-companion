@@ -2,9 +2,9 @@
 
 En Linux x86‑64, el WAV de la CLI y el archivo entregado al reproductor
 coincidieron **muestra a muestra después de MASTER** con H1 original para
-la canción real y la revisión editada. Se encontró una diferencia entre
-MIDI y audio con Solo en una capa sin eventos, y otra entre el WAV del
-prototipo antiguo y la referencia actual. `h1_init` solo no reinicia el DSP.
+la canción real y la revisión editada. MIDI y audio coinciden también con
+Solo en una capa sin eventos. El WAV del prototipo antiguo sigue difiriendo
+de la referencia actual. `h1_init` solo no reinicia el DSP.
 
 ## Repetir
 
@@ -27,9 +27,9 @@ ni derivados. El modo real requiere este material local, en lectura:
 * `h1-20261219-195754/cancion/{state.h1h1,loop.h1lp,song.h1sg,cancion.wav,cancion.mid}`.
 
 Código distinto de cero: fallo de una comprobación o requisito de ejecución.
-Hay tres **diagnósticos informativos**: WAV del prototipo, Solo en capa
-descartada y reinicio simple con `h1_init`. No exigir que persistan esos
-defectos para pasar. La recarga completa de la biblioteca sí exige igualdad.
+Hay dos **diagnósticos informativos**: WAV del prototipo y reinicio simple
+con `h1_init`. La recarga completa de la biblioteca y los casos de Solo
+son comprobaciones obligatorias.
 
 ## Referencias y criterios
 
@@ -61,8 +61,9 @@ defectos para pasar. La recarga completa de la biblioteca sí exige igualdad.
 
 ## Evidencia local · 2026-12-20
 
-Prueba completa con GCC 15.2, glibc 2.43, Python 3.14.4, CLI `0.1.0`
-(SHA‑256 del ejecutable `9cbfa083d88bfc5445ecd69641c8cc3d3bd48d5605b23f52238e3107f32074c4`).
+Prueba completa tras corregir Solo con GCC 15.2, glibc 2.43, Python 3.14.4,
+CLI `0.1.0` release sin `midir` en directorio aislado
+(SHA‑256 del ejecutable `a359cddd64dd89f7f1f45fdcb38ce8574f4a09791affcf9da45b5caeaf5480cb`).
 Los prefijos de huella de la tabla son del PCM posganancia, no del archivo.
 
 | Prueba real · 120 BPM, 4/4, cinco capas, diez partes | Ataques SMF | Frames | SHA‑256 (16 hex) |
@@ -103,11 +104,30 @@ Los prefijos de huella de la tabla son del PCM posganancia, no del archivo.
   nota. SONG prevalece sobre mute. Sin capas activas suenan ambas notas y
   el PCM coincide con dirigirlas al instrumento actual. Para que el Solo
   exista al cargar, su capa conserva un paso oculto.
-* **Divergencia reproducible** `loop-unused` y `step-unused`: quitar también
-  ese paso deja la capa 2 en Solo sin eventos en ningún patrón. `layers_tidy`
-  en `core/synth.c` descarta la capa al cargar. H1 y el WAV permiten las dos
-  notas (55 y 73); el SMF probado sólo deja la 73 sin capa. Conviene calcular
-  máscaras del estado efectivo tras la carga antes de afirmar paridad.
+* **Regresión obligatoria** `loop-unused` y `step-unused`: quitar también ese
+  paso deja la capa 2 en Solo sin eventos en ningún patrón. Aunque ambas capas
+  estén marcadas en SONG, sólo queda la 1 en `SONG.capas_por_parte`. Se exige
+  el PCM del dúo y el SMF exacto: 55 en capa 1 y 73 sin capa. Con sólo una
+  liberación LOOP de la capa 2 (`loop-release`, `step-release`) o con el paso
+  oculto, Solo vuelve a actuar: se oye y se exporta únicamente la 73.
+
+### Estado efectivo y proyecto editable
+
+`editor-info` e `inspect` incluyen el booleano `capas[].efectiva`. Cruzar
+`capa` con `music.layers[].id`, no con la posición de la fila. Significa que
+H1 conserva esa capa y sus ajustes al cargar, no que sea audible ahora. Puede
+ser `true` con `notas: 0`, con capas globalmente desactivadas o con mute.
+`false` excluye sus controles de mezcla y Solo. El JSON editable mantiene
+la capa, sus ajustes y pertenencias originales; al recuperar eventos se
+recalcula el informe. El banco coteja `music` íntegro con la entrada.
+
+El cálculo sigue `song_tidy`, `eng_loop_load` y `layers_tidy`: en LOOP
+cuentan ataques y liberaciones con `part` coincidente. Una referencia
+discordante pierde su capa. Un hueco puede recuperar instrumento de LOOP
+sin heredar controles descartados. En STEP basta el ID de una posición
+ocupada entre las 512, incluso oculta; al dispararla se comprueba aparte
+el instrumento. Se consideran ambos patrones con independencia del modo.
+Las máscaras siguen el orden de `lay_hush_set` después de esa carga.
 
 ### Reinicio C dentro de un proceso
 

@@ -122,11 +122,18 @@ fn track_id(layer: u8, part: u8) -> i16 {
     }
 }
 
-fn pattern(song: &Song, step: bool) -> BTreeMap<i16, Vec<Event>> {
+fn pattern(song: &Song, arranged: bool) -> BTreeMap<i16, Vec<Event>> {
     let mut tracks = BTreeMap::<i16, Vec<Event>>::new();
-    if !step {
+    if !arranged || !song.is_step() {
         for e in song.events() {
-            tracks.entry(track_id(e[5], e[4])).or_default().push(Event {
+            // A mismatched part loses its layer during eng_loop_load. Keep
+            // the stored IDs for the separate, unarranged LOOP export.
+            let layer = if arranged {
+                song.layer_of(e[5], e[4])
+            } else {
+                e[5]
+            };
+            tracks.entry(track_id(layer, e[4])).or_default().push(Event {
                 time: u64::from(u16::from_le_bytes([e[0], e[1]])) * 10000,
                 note: e[2],
                 velocity: (e[3] & 1 != 0).then_some(e[6]),
@@ -143,14 +150,7 @@ fn pattern(song: &Song, step: bool) -> BTreeMap<i16, Vec<Event>> {
                 continue;
             };
             let part = s[524 + j];
-            let id = s[1548 + j];
-            let layer =
-                if s[10] != 0 && id != 0 && part != 0 && s[2060 + 16 * usize::from(id - 1)] == part
-                {
-                    id
-                } else {
-                    0
-                };
+            let layer = if s[10] != 0 { song.step_layer(j) } else { 0 };
             let events = tracks
                 .entry(track_id(layer, if s[10] == 0 { 0 } else { part }))
                 .or_default();
@@ -224,7 +224,7 @@ fn encode(song: &Song, arranged: bool) -> Result<(Vec<u8>, Delivery)> {
             MetaMessage::EndOfTrack,
         ),
     ]);
-    let groups = pattern(song, arranged && song.is_step());
+    let groups = pattern(song, arranged);
     let names: Vec<_> = groups
         .keys()
         .map(|&layer| {

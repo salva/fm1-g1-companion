@@ -200,6 +200,7 @@ def real(b, directory):
     expected = real_tracks(loop, parts)
     check(attacks(real_tracks(loop, [31])) == 56 and attacks(expected) == 329, "ataques")
     info = json.loads(b.run("editor-info", project))
+    check([l["efectiva"] for l in info["capas"]] == [True]*5, "capas de la toma real")
     notes = info["loop_notes"]
     check(len(notes) == 56 and sum(bool(n["release"]) for n in notes) == 46, "ambigüedad")
     frames = 40 * 44100
@@ -436,20 +437,40 @@ def masks_test(b):
             tracks = read_smf(mid, end, (7, 3))
             keys = sorted((key, v) for notes in tracks.values() for _, _, key, v in notes if v)
             check(keys == ([(55, 91), (73, 99)] if heard else [(73, 99)]), name + ": máscara MIDI")
+            if case == "solo":
+                info = json.loads(b.run("editor-info", song[0]))
+                check(info["capas"][1]["efectiva"] and info["capas"][1]["notas"] == 0
+                      and info["SONG"]["capas_por_parte"] == [[2]], name + ": Solo con paso oculto")
+            if case == "song":
+                duet = audio
             if case == "off":
                 current = fixture(b, name+"-current", step=step, enabled=False, masks=(),
                                   events=[(t, k, v, 0) for t, k, v, _ in both],
                                   steps=[(t, j, k, v, 0) for t, j, k, v, _ in pair])
                 plain, _ = b.render(name+"-current", *current, n)
                 check(plain == audio, name + ": instrumento actual")
-        # Diagnostic outside the normal cases: after deleting a layer's last
-        # event, H1 drops its solo at load; older MIDI exporters may retain it.
+        # Dropping the last (hidden) step releases Solo, not the editable slot.
         name = mode + "-unused"
-        unused = fixture(b, name, step=step, flags=(0, 2), masks=(1,),
+        unused = fixture(b, name, step=step, flags=(0, 2), masks=(3,),
                          events=both, steps=pair[:-1])
         audio, mid = b.render(name, *unused, n)
-        if (audio != baseline) != (attacks(read_smf(mid, end, (7, 3))) == 2):
-            print(name + ": diferencia PCM/MIDI con Solo en capa sin eventos")
+        check(audio == duet != baseline, name + ": Solo vacío cambia PCM")
+        off = 55 if step else 40
+        check(read_smf(mid, end, (7, 3)) == {
+            "H1 parte 0": [(0, 0, 73, 99), (off, 0, 73, 0)],
+            "Capa 1": [(0, 1, 55, 91), (off, 1, 55, 0)]}, name + ": Solo vacío cambia MIDI")
+        info = json.loads(b.run("editor-info", unused[0]))
+        check([l["efectiva"] for l in info["capas"]] == [True, False]
+              and info["SONG"]["capas_por_parte"] == [[1]]
+              and info["delivery"]["midi"]["attacks"] == 2, name + ": informe efectivo")
+        check(info["music"] == json.loads(unused[0].read_text())["music"],
+              name + ": se perdieron ajustes editables")
+        # Only a LOOP release on layer 2 is sufficient, even in STEP mode.
+        release = fixture(b, mode+"-release", step=step, flags=(0, 2), masks=(1,),
+                          events=both+[(44, 61, 0, 2)], steps=pair[:-1])
+        audio, mid = b.render(mode+"-release", *release, n)
+        check(audio == baseline and attacks(read_smf(mid, end, (7, 3))) == 1,
+              mode + ": Solo con liberación LOOP")
 
 
 def main():

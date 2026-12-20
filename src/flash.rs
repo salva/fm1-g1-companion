@@ -8,16 +8,21 @@ const PAGE: usize = 256;
 const SLOT: usize = 5 * 4096;
 const SONG_SIZE: usize = 2352;
 
+// H1 part_ok: 16 banks of nine codes; only LAVA has a ninth algorithm.
+fn valid_part(part: u8) -> bool {
+    (1..=144).contains(&part) && (part % 9 != 0 || part == 90)
+}
+
 pub(crate) fn instrument(part: u8) -> Option<String> {
     const NAMES: [&str; 16] = [
         "COZY", "ORBIT", "KOI", "HAUNT", "TIDE", "PIP", "BONK", "URCHIN", "TWANG", "LAVA", "KNOT",
         "INK", "BARD", "TURBO", "TILT", "PLUNK",
     ];
-    let index = part.checked_sub(1)?;
-    let name = NAMES.get(usize::from(index / 9))?;
-    if index % 9 == 8 && *name != "LAVA" {
+    if !valid_part(part) {
         return None;
     }
+    let index = part - 1;
+    let name = NAMES[usize::from(index / 9)];
     Some(format!("{name} {}", index % 9 + 1))
 }
 
@@ -189,6 +194,42 @@ pub struct Song<'a> {
     state: Record<'a>,
     record: Record<'a>,
     split: usize,
+    // Playback view only. Keep the saved layer slots and settings intact.
+    loaded_parts: [u8; 16],
+}
+
+// H1 song_tidy -> eng_loop_load -> layers_tidy. LOOP matches by part,
+// including releases, and may restore a missing layer from its first event.
+// STEP keeps a layer by slot ID alone, even outside the current pattern.
+fn loaded_parts(events: &[u8], sg: &[u8]) -> [u8; 16] {
+    let mut parts = [0; 16];
+    let mut used = [false; 16];
+    for (i, layer) in sg[2060..2316].chunks_exact(16).enumerate() {
+        if valid_part(layer[0]) {
+            parts[i] = layer[0];
+        }
+    }
+    for e in events.chunks_exact(8) {
+        if e[5] != 0 && valid_part(e[4]) {
+            let i = usize::from(e[5] - 1);
+            if parts[i] == 0 {
+                parts[i] = e[4];
+            }
+            used[i] |= parts[i] == e[4];
+        }
+    }
+    for j in 0..512 {
+        let id = sg[1548 + j];
+        if sg[12 + j] != 0 && id != 0 {
+            used[usize::from(id - 1)] = true;
+        }
+    }
+    for (part, keep) in parts.iter_mut().zip(used) {
+        if !keep {
+            *part = 0;
+        }
+    }
+    parts
 }
 
 fn components(d: &[u8]) -> Result<usize> {
@@ -240,10 +281,12 @@ impl<'a> Song<'a> {
         );
         ensure!((40..=240).contains(&state.data[12]), "Tempo fuera de rango");
         ensure!(state.data[13] <= 100, "Swing fuera de rango");
+        let split = components(record.data)?;
         Ok(Self {
             state,
             record,
-            split: components(record.data)?,
+            split,
+            loaded_parts: loaded_parts(&record.data[12..split], &record.data[split..]),
         })
     }
 
@@ -293,6 +336,31 @@ impl<'a> Song<'a> {
     pub fn layers(&self) -> impl Iterator<Item = &[u8]> {
         self.song()[2060..2316].chunks_exact(16)
     }
+
+    pub(crate) fn layer_of(&self, id: u8, part: u8) -> u8 {
+        if id != 0 && part != 0 && self.loaded_parts[usize::from(id - 1)] == part {
+            id
+        } else {
+            0
+        }
+    }
+
+    // step_fire resolves a missing part to live_part before checking layer_of.
+    pub(crate) fn step_layer(&self, j: usize) -> u8 {
+        let s = self.song();
+        let mut part = s[524 + j];
+        if !valid_part(part) {
+            let state = self.state();
+            let bank = if state[5] < 16 { state[5] } else { 0 };
+            let algo = state[28 + 24 * usize::from(bank)];
+            part = 1 + bank * 9;
+            if bank < state[456] && algo < 9 && valid_part(part + algo) {
+                part += algo;
+            }
+        }
+        self.layer_of(s[1548 + j], part)
+    }
+
     pub fn is_step(&self) -> bool {
         self.song()[4] == 1
     }
@@ -358,7 +426,11 @@ impl<'a> Song<'a> {
         let p = &self.song()[2316..];
         let mut solo = 0u16;
         let mut muted = 0u16;
-        for (i, l) in self.layers().enumerate().filter(|(_, l)| l[0] != 0) {
+        for (i, l) in self.layers().enumerate() {
+            // A slot restored from LOOP starts with fresh flags.
+            if l[0] == 0 || self.loaded_parts[i] != l[0] {
+                continue;
+            }
             if l[15] & 2 != 0 {
                 solo |= 1 << i;
             }
@@ -403,9 +475,10 @@ impl<'a> Song<'a> {
             .masks()
             .iter()
             .map(|mask| {
-                self.layers()
-                    .enumerate()
-                    .filter_map(|(i, l)| (l[0] != 0 && mask & (1 << i) != 0).then_some(i + 1))
+                (0..16)
+                    .filter_map(|i| {
+                        (self.loaded_parts[i] != 0 && mask & (1 << i) != 0).then_some(i + 1)
+                    })
                     .collect::<Vec<_>>()
             })
             .collect::<Vec<_>>();
@@ -417,12 +490,60 @@ impl<'a> Song<'a> {
             "notas_bucle":self.events().filter(|e|e[3]&1!=0).count(),
             "notas_STEP":self.song()[12..12+8*self.step_count()].iter().filter(|&&v|v!=0).count(),
             "capas":self.layers().enumerate().filter(|(_,l)|l[0]>0).map(|(i,l)|json!({
-                "capa":i+1,"parte":l[0],"instrumento":instrument(l[0]),"notas":if self.is_step(){
+                "capa":i+1,"efectiva":self.loaded_parts[i]==l[0],
+                "parte":l[0],"instrumento":instrument(l[0]),"notas":if self.is_step(){
                     (0..8*self.step_count()).filter(|&j|self.song()[12+j]!=0 && self.song()[1548+j] as usize==i+1).count()
                 }else{self.events().filter(|e|e[5] as usize==i+1 && e[3]&1!=0).count()}
             })).collect::<Vec<_>>(),
             "modo":if self.song()[4]==0 {"LOOP"} else {"STEP"},
             "SONG":{"activo":self.song()[2316]==1,"capas_por_parte":layers},
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::music;
+
+    #[test]
+    fn solo_depends_on_both_patterns_and_survives_in_the_document() {
+        let mut state = [0; 3344];
+        state[..5].copy_from_slice(b"H1H1\x09");
+        state[12] = 120;
+        let mut record = b"H1LP\x02\0\x02\0\x60\0\0\0".to_vec();
+        record.extend([0, 0, 60, 1, 1, 1, 99, 0, 48, 0, 60, 0, 1, 1, 0, 0]);
+        let split = record.len();
+        let mut sg = [0; SONG_SIZE];
+        sg[..4].copy_from_slice(b"H1SG");
+        sg[10] = 1;
+        sg[2060] = 1;
+        sg[2076] = 90; // LAVA 9
+        sg[2076 + 15] = 2;
+        record.extend(sg);
+        let check = |record: &[u8], effective: bool, attacks: usize| {
+            let song = Song::from_project(&state, record).unwrap();
+            let info = song.musical_info();
+            assert_eq!(info["capas"][1]["efectiva"], effective);
+            assert_eq!(song.layers().nth(1).unwrap()[15], 2);
+            assert_eq!(music::midi(&song, true).unwrap().1, attacks);
+            assert_eq!(music::midi(&song, false).unwrap().1, 1);
+        };
+        check(&record, false, 1);
+        // An empty slot with stale metadata is ignored. Once occupied it
+        // keeps the Solo even at the last hidden slot with a different part.
+        record[split + 1548 + 511] = 2;
+        record[split + 524 + 511] = 1;
+        check(&record, false, 1);
+        record[split + 12 + 511] = 64;
+        check(&record, true, 0);
+        record[split + 12 + 511] = 0;
+        // LOOP, in contrast, drops a mismatched layer ID on load.
+        record[20 + 5] = 2;
+        check(&record, false, 1);
+        record[20 + 4] = 90;
+        check(&record, true, 0);
+        record[split + 2076] = 9; // reserved, recovered from LOOP without Solo
+        check(&record, false, 1);
     }
 }
