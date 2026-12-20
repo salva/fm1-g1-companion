@@ -37,6 +37,15 @@ class Session {
   Json info = {};
   String get path => history[index];
   Json get music => info['music'];
+  bool effectiveLayer(int id) =>
+      music['layers_enabled'] == true &&
+      (info['capas'] as List?)
+              ?.where((l) => l['capa'] == id)
+              .firstOrNull?['efectiva'] !=
+          false;
+  Iterable<int> get solos => (music['layers'] as List)
+      .where((l) => l['solo'] == true && effectiveLayer(l['id']))
+      .map((l) => l['id'] as int);
 
   static Future<Session> open(String source) async {
     await root.create(recursive: true);

@@ -160,6 +160,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (i != null) await s.jump(i);
   }
 
+  Future<void> auditionParent() async {
+    final s = session!;
+    final other = s.parent!;
+    await s.check(other);
+    await s.check(s.index);
+    if (!mounted) return;
+    final selected = await compareProjects(context, s.history[other], s.path);
+    if (selected == s.history[other]) await s.jump(other);
+  }
+
   Future<void> choose() async {
     final f = await openFile(
       acceptedTypeGroups: const [
@@ -434,6 +444,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                           for (final label in [
                             'Abrir biblioteca',
                             'Recuperar sesión',
+                            if (s?.parent != null)
+                              'A/B · Revisión anterior y actual',
                             'Recuperar capturas',
                             'Añadir copia',
                             'Verificar copia',
@@ -456,6 +468,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               if (path != null) await load(path);
                             case 'Recuperar sesión':
                               await recover();
+                            case 'A/B · Revisión anterior y actual':
+                              await auditionParent();
                             case 'Recuperar capturas':
                               await recoverTransfers();
                             case 'Añadir copia':

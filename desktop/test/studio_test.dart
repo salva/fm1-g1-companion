@@ -1,3 +1,8 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -7,6 +12,58 @@ import 'package:fm1_companion/help.dart';
 import 'editor_test.dart' show Fixture;
 
 void main() {
+  final demo = Platform.environment['FM1_TEST_PROJECT'];
+  final binary = Platform.environment['FM1_TEST_CLI'];
+  testWidgets(
+    'reference project in full studio: five tracks, four views and no edits',
+    (tester) async {
+      final session = Fixture();
+      final data = await tester.runAsync(() async {
+        final result = await Process.run(binary!, ['editor-info', demo!]);
+        return jsonDecode(result.stdout);
+      });
+      session.info = data;
+      session.revisions.add({'parent': null});
+      final key = GlobalKey();
+      await tester.binding.setSurfaceSize(const Size(1280, 720));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: MaterialApp(home: app.Studio(null, openSession: session)),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Parte 1 / 10'), findsOneWidget);
+      expect(find.text('5 · BONK 3'), findsWidgets);
+      for (final view in [
+        'Arreglo',
+        'Notas · LOOP',
+        'Pasos · STEP',
+        'Mezcla',
+      ]) {
+        await tester.tap(find.text(view));
+        await tester.pumpAndSettle();
+        if (Platform.environment['FM1_TEST_SCREENSHOTS']
+            case final String folder) {
+          final boundary =
+              key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            await File('$folder/$view.png')
+                .writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+      }
+      expect(session.last, isNull);
+      expect(session.command, isNull);
+    },
+    skip: demo == null || binary == null,
+  );
   test('diagnostics do not include paths or instrument data', () {
     final s = Fixture();
     final report = diagnostic('/home/name/file.json', s, '/home/name');
@@ -59,7 +116,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pump();
-      await tester.pump(const Duration(milliseconds:400));
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.textContaining('5 ataques'), findsOneWidget);
       await tester.tap(find.text('Cancelar'));
       await tester.pumpAndSettle();

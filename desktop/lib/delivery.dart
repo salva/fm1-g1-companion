@@ -14,10 +14,7 @@ Future<String?> chooseDelivery(
   final info = s.info;
   final Json delivery = info['delivery'];
   final Json midi = delivery['midi'];
-  final solo = (s.music['layers'] as List)
-      .where((l) => l['solo'] == true)
-      .map((l) => l['id'])
-      .join(', ');
+  final solo = s.solos.join(', ');
   final String engine = delivery['engine'];
   return showDialog<String>(
     context: context,

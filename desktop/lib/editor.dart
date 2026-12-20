@@ -46,7 +46,7 @@ class _EditorState extends State<Editor> {
   double zoom = 1;
   Tool tool = Tool.song;
   bool showSound = false, events = false;
-  bool get solo => layers.any((l) => l['solo']);
+  bool get solo => s.solos.isNotEmpty;
   bool get song => m['arrangement']['enabled'];
   void change(Json op) => widget.work(() => s.revise(op));
   void command(String cmd, List<String> args) =>
@@ -363,6 +363,9 @@ class _EditorState extends State<Editor> {
   String audibility(Json channel) {
     final id = channel['id'];
     final row = (s.info['capas'] as List).firstWhere((c) => c['capa'] == id);
+    if (!s.effectiveLayer(id)) {
+      return '${name(channel)} · H1 omite esta capa al cargar. Su Solo no se aplica.';
+    }
     final parts = s.info['SONG']['capas_por_parte'] as List;
     final pass = song ? section : 1;
     final reasons = [
@@ -421,7 +424,9 @@ class _EditorState extends State<Editor> {
             onSelected: song || solo ? null : (v) => mix(id, 'mute', v),
           ),
         ]),
-        if (song || solo)
+        if (!s.effectiveLayer(id))
+          const Text('Sin eventos · H1 no aplica Solo ni Silencio')
+        else if (song || solo)
           Text(
             'Silencio sin efecto · ${solo ? "Solo" : "SONG"}',
             style: const TextStyle(fontSize: 12),
