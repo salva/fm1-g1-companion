@@ -442,8 +442,8 @@ fn main() -> Result<()> {
             println!(
                 "G1 {}\n{}\n{}",
                 music::ENGINE,
-                include_str!("../../g1/LICENSE"),
-                include_str!("../../g1/docs/SAMPLES.md")
+                include_str!(concat!(env!("G1_ROOT"), "/LICENSE")),
+                include_str!(concat!(env!("G1_ROOT"), "/docs/SAMPLES.md"))
             );
             return Ok(());
         }

@@ -3,6 +3,10 @@ use std::{env, fs, path::PathBuf, process::Command};
 fn main() {
     println!("cargo:rerun-if-env-changed=G1_SOURCE");
     let source = PathBuf::from(env::var_os("G1_SOURCE").unwrap_or_else(|| "../g1".into()));
+    println!(
+        "cargo:rustc-env=G1_ROOT={}",
+        source.canonicalize().expect("G1_SOURCE").display()
+    );
     let core = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("g1-core");
     for input in [
         "core",

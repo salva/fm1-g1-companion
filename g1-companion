@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+root="$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)"
+if [ -x "$root/g1-core" ]; then
+    export G1_CLI="$root/g1-core" G1_SOURCE="$root/g1"
+elif [ -x "$root/.venv/bin/python" ]; then
+    export PATH="$root/.venv/bin:$PATH"
+fi
+exec python3 "$root/fm1/updates.py" "$@"

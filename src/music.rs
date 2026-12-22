@@ -9,44 +9,6 @@ use std::{
 
 pub const ENGINE: &str = env!("G1_REV");
 
-/// Match the G1 loop export frames in app/comms.h (distinct from snapshot SysEx).
-pub fn sysex(song: &Song) -> Vec<u8> {
-    let mut raw = Vec::new();
-    let mut frame = |kind: u8, prefix: &[u8], payload: &[u8]| {
-        raw.extend_from_slice(&[0xf0, 0x7d, 0x68, 0x31]);
-        raw.push(kind);
-        raw.extend_from_slice(prefix);
-        for bytes in payload.chunks(7) {
-            let high = bytes
-                .iter()
-                .enumerate()
-                .fold(0, |bits, (i, x)| bits | ((x >> 7) << i));
-            raw.push(high);
-            raw.extend(bytes.iter().map(|x| x & 127));
-        }
-        raw.push(0xf7);
-    };
-    let data = song.loop_data();
-    let mut header = vec![
-        1,
-        song.bpm(),
-        song.song()[6],
-        song.song()[5],
-        song.state()[13],
-        16,
-    ];
-    for field in [0, 14, 15] {
-        header.extend(song.layers().map(|l| l[field]));
-    }
-    header.extend_from_slice(&(data.len() as u32).to_le_bytes());
-    frame(b'H', &[], &header);
-    for (i, chunk) in data.chunks(196).enumerate() {
-        frame(b'D', &[(i & 127) as u8, (i >> 7) as u8], chunk);
-    }
-    frame(b'E', &[], &crc32fast::hash(data).to_le_bytes());
-    raw
-}
-
 unsafe extern "C" {
     fn companion_start(state: *const u8, ns: u32, song: *const u8, n: u32) -> i32;
     fn companion_render(pcm: *mut i32, n: u32, frame_ms: u32);

@@ -41,7 +41,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("project", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--cli", type=Path, default=Path("target/release/fm1-h1"))
+    parser.add_argument("--cli", type=Path, default=Path("target/release/g1-core"))
     args = parser.parse_args()
     source = args.project.read_bytes()
     args.output.mkdir(mode=0o700, parents=True, exist_ok=False)

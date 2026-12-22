@@ -1,1 +1,1 @@
-"""Herramientas locales para los bucles del FM-1 con H1."""
+"""G1 Companion: updates and local G1FS migration."""
