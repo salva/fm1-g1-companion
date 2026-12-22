@@ -34,17 +34,20 @@ fn entry(p: &[u8]) -> Result<u64> {
         return Ok(legacy(key as u32));
     }
     let name = id(p, 40);
-    ensure!(
-        key == 65535 && name >> 62 == 0 && name & 63 != 0,
-        "Nombre GFP1 inválido"
-    );
+    ensure!(key == 65535 && name >> 62 == 0, "Nombre GFP1 inválido");
+    check_name(name)?;
+    Ok(name)
+}
+
+fn check_name(name: u64) -> Result<()> {
+    ensure!(name & 63 != 0, "Nombre G1FS inválido");
     for i in [1, 2, 3, 4, 5, 6, 7, 9] {
         ensure!(
             name >> (6 * i) & 63 == 0 || name >> (6 * i - 6) & 63 != 0,
-            "Relleno GFP1 inválido"
+            "Relleno G1FS inválido"
         );
     }
-    Ok(name)
+    Ok(())
 }
 
 fn short(b: &[u8], at: usize) -> usize {
@@ -88,28 +91,132 @@ fn torn_header(sector: &[u8], physical: usize) -> bool {
     blank(&sector[prefix..])
 }
 
-// fm1pkg_make.py: the first two 32-byte JLFS entries give the compact
-// application length, independent of which GFP1 sectors have been opened.
-fn dynamic_first(bytes: &[u8]) -> Result<usize> {
-    fn advance(x: u16) -> u16 {
-        (x << 1) ^ if x & 0x8000 != 0 { 0x1021 } else { 0 }
-    }
-    let mut header = [0; 64];
-    header.copy_from_slice(&bytes[0x4000..0x4040]);
-    for (i, entry) in header.chunks_exact_mut(32).enumerate() {
-        let mut key = 0x980f ^ (i as u16 * 8);
-        for b in &mut *entry {
+fn advance(x: u16) -> u16 {
+    (x << 1) ^ if x & 0x8000 != 0 { 0x1021 } else { 0 }
+}
+
+// fm1pkg_make.sfc starts a new stream every 32 bytes relative to the SDK area.
+fn sdk_map(data: &mut [u8], address: usize) {
+    debug_assert_eq!(address % 32, 0);
+    for (i, block) in data.chunks_mut(32).enumerate() {
+        let mut key = 0x980f ^ ((address - 0x4000 + i * 32) >> 2) as u16;
+        for b in block {
             *b ^= key as u8;
             key = advance(key);
         }
-        let mut crc = 0u16;
-        for &b in &entry[2..] {
-            crc ^= u16::from(b) << 8;
-            for _ in 0..8 {
-                crc = advance(crc);
-            }
+    }
+}
+
+fn sdk_crc(data: &[u8]) -> u16 {
+    let mut crc = 0u16;
+    for &b in data {
+        crc ^= u16::from(b) << 8;
+        for _ in 0..8 {
+            crc = advance(crc);
         }
-        ensure!(short(entry, 0) == usize::from(crc), "CRC JLFS incorrecto");
+    }
+    crc
+}
+
+fn gfx_crc(data: &[u8]) -> u32 {
+    let mut crc = Hasher::new();
+    crc.update(&data[..16]);
+    crc.update(&data[20..]);
+    crc.finalize()
+}
+
+// Mirror fs_extent_mount: the journal floor must follow a complete mounted
+// volume, not merely a plausible length or a DRW1 string inside a file.
+fn check_extents(data: &[u8]) -> Result<()> {
+    ensure!(
+        data.len() >= 20
+            && data.len() % 4 == 0
+            && data.starts_with(b"G1FSGFX1")
+            && word(data, 12) as usize == data.len()
+            && word(data, 16) == gfx_crc(data),
+        "Cabecera o CRC GFX1 inválido"
+    );
+    let count = word(data, 8) as usize;
+    ensure!(
+        (1..=64).contains(&count) && count <= (data.len() - 20) / 24,
+        "Directorio GFX1 inválido"
+    );
+    let mut at = 20 + count * 24;
+    let mut names = Vec::with_capacity(count + 21);
+    for e in data[20..at].chunks_exact(24) {
+        let flags = id(e, 0);
+        let name = flags & NAME;
+        check_name(name)?;
+        ensure!(
+            flags >> 62 == 1
+                && names.last().is_none_or(|&prev| name > prev)
+                && !(0..64).any(|k| legacy(k) & NAME == name),
+            "Nombre GFX1 inválido"
+        );
+        names.push(name);
+        let stored = word(e, 12) as usize;
+        let size = word(e, 16) as usize;
+        ensure!(
+            word(e, 8) as usize == at && stored > 0 && size > 0 && stored <= data.len() - at,
+            "Extensión GFX1 inválida"
+        );
+        let payload = &data[at..at + stored];
+        let mut decoded = Vec::new();
+        let logical = if flags & COMPRESSED != 0 {
+            // Grow only from actual tokens, never from an untrusted logical size.
+            unpack(payload, &mut decoded, size)?;
+            &decoded[..]
+        } else {
+            payload
+        };
+        ensure!(
+            logical.len() == size && hash(logical) == word(e, 20),
+            "Archivo GFX1 inválido"
+        );
+        let end = at + stored;
+        at = end.next_multiple_of(4);
+        ensure!(
+            data[end..at].iter().all(|&b| b == 0),
+            "Relleno GFX1 inválido"
+        );
+    }
+    let suffix = &data[at..];
+    let used = 192 + count; // 21 names, 21 parents, 3 journal classes, file parents
+    ensure!(
+        suffix.len() == 4 + used.next_multiple_of(4) && suffix.starts_with(b"DRW1"),
+        "Falta DRW1"
+    );
+    let drawers = &suffix[4..];
+    for i in 0..21 {
+        let name = id(drawers, i * 8);
+        check_name(name)?;
+        ensure!(
+            name >> 48 == 0
+                && !names.contains(&name)
+                && drawers[168 + i] == if i < 4 { 0 } else { 4 },
+            "Cajón DRW1 inválido"
+        );
+        names.push(name);
+    }
+    ensure!(
+        drawers[189..used].iter().all(|n| (1..=21).contains(n))
+            && drawers[used..].iter().all(|&b| b == 0),
+        "Tabla DRW1 inválida"
+    );
+    Ok(())
+}
+
+// The first two 32-byte JLFS entries give the compact application length,
+// independent of which GFP1 sectors have been opened.
+fn dynamic_first(bytes: &[u8]) -> Result<usize> {
+    let mut header = [0; 64];
+    header.copy_from_slice(bytes.get(0x4000..0x4040).context("Falta JLFS")?);
+    sdk_map(&mut header, 0x4000);
+    for entry in header.chunks_exact(32) {
+        ensure!(
+            short(entry, 0) == usize::from(sdk_crc(&entry[2..])),
+            "CRC JLFS incorrecto"
+        );
     }
     let n = word(&header, 40) as usize;
     ensure!(
@@ -121,7 +228,35 @@ fn dynamic_first(bytes: &[u8]) -> Result<usize> {
             && word(&header, 8) as usize == 0x120 + n + 383,
         "Cabecera JLFS no compatible con mapa 4"
     );
-    let first = (0x4120 + n + 1102).div_ceil(4096);
+    let app_end = 0x4120 + n;
+    let sdk_end = app_end + 1102;
+    let mut first = sdk_end.div_ceil(4096);
+    ensure!(
+        first <= 0x93 && n >= 8 && sdk_end <= bytes.len(),
+        "Límites SDK inválidos"
+    );
+    let block = (app_end - 8) & !31;
+    let mut tail = bytes[block..app_end].to_vec();
+    sdk_map(&mut tail, block);
+    ensure!(
+        tail.ends_with(b"G1KERN01") == (first < 0x50),
+        "Marcador G1K4 inválido"
+    );
+    if first < 0x50 {
+        let start = sdk_end.next_multiple_of(32);
+        let area = bytes.get(start..0x93000).context("Falta el volumen GFX1")?;
+        ensure!(blank(&bytes[sdk_end..start]), "Relleno SDK no borrado");
+        let mut head = area.get(..20).context("Falta cabecera GFX1")?.to_vec();
+        sdk_map(&mut head, start);
+        let total = word(&head, 12) as usize;
+        let mut volume = area
+            .get(..total)
+            .context("Longitud GFX1 inválida")?
+            .to_vec();
+        sdk_map(&mut volume, start);
+        check_extents(&volume)?;
+        first = (start + total).div_ceil(4096);
+    }
     ensure!((0x50..=0x93).contains(&first), "Inicio GFP1 inválido");
     Ok(first)
 }
@@ -393,6 +528,130 @@ mod tests {
         bytes[0x50100] = 255;
         bytes[0x4028] ^= 1;
         assert!(files(&bytes, 4).is_err());
+    }
+
+    fn kernel(n: usize, total: usize) -> (Vec<u8>, usize) {
+        let end = 0x4120 + n;
+        let start = (end + 1102).next_multiple_of(32);
+        let first = (start + total).div_ceil(4096);
+        let mut bytes = volume(first);
+        let mut empty = record(2, 2, 33, 64);
+        empty[24..33].fill(0);
+        put(&mut bytes, first * 16 + 1, empty);
+        let h = &mut bytes[0x4000..0x4040];
+        h[8..12].copy_from_slice(&(0x120 + n as u32 + 383).to_le_bytes());
+        h[16..30].copy_from_slice(b"app_area_head\0");
+        h[36..40].copy_from_slice(&0x120u32.to_le_bytes());
+        h[40..44].copy_from_slice(&(n as u32).to_le_bytes());
+        h[48..56].copy_from_slice(b"app.bin\0");
+        for e in h.chunks_exact_mut(32) {
+            let crc = sdk_crc(&e[2..]);
+            e[..2].copy_from_slice(&crc.to_le_bytes());
+        }
+        bytes[end - 8..end].copy_from_slice(b"G1KERN01");
+        sdk_map(&mut bytes[0x4000..end + 1102], 0x4000);
+        let gfx = &mut bytes[start..start + total];
+        gfx.fill(0);
+        gfx[..8].copy_from_slice(b"G1FSGFX1");
+        gfx[8] = 1;
+        gfx[12..16].copy_from_slice(&(total as u32).to_le_bytes());
+        gfx[20..28].copy_from_slice(&((1u64 << 62) | 22).to_le_bytes());
+        gfx[28] = 44;
+        let drw = total - 200;
+        let size = (drw - 44) as u32;
+        gfx[32..36].copy_from_slice(&size.to_le_bytes());
+        gfx[36..40].copy_from_slice(&size.to_le_bytes());
+        let crc = hash(&gfx[44..drw]);
+        gfx[40..44].copy_from_slice(&crc.to_le_bytes());
+        gfx[drw..drw + 4].copy_from_slice(b"DRW1");
+        for i in 0..21 {
+            gfx[drw + 4 + 8 * i] = i as u8 + 1;
+        }
+        gfx[drw + 176..drw + 193].fill(4);
+        gfx[drw + 193..drw + 197].fill(1);
+        let crc = gfx_crc(gfx);
+        gfx[16..20].copy_from_slice(&crc.to_le_bytes());
+        sdk_map(gfx, start);
+        (bytes, start)
+    }
+
+    #[test]
+    fn kernel_relocates_at_sdk_address_and_rounds_only_after_drawers() {
+        for (n, total, first) in [
+            (0x49a84, 8192, 0x50),
+            (0x4aa84, 8192, 0x51),
+            (0x4aa88, 8196, 0x52),
+            (0x4aa84, 0x44000, 0x93),
+        ] {
+            let (bytes, start) = kernel(n, total);
+            assert_eq!(dynamic_first(&bytes).unwrap(), first);
+            assert!(files(&bytes, 4).unwrap()[&33].is_empty());
+            if n == 0x4aa84 {
+                // fm1pkg_make.sfc vectors; the final marker straddles two blocks.
+                assert_eq!(
+                    &bytes[0x4eba4 - 8..0x4eba4],
+                    &[94, 34, 109, 9, 181, 161, 238, 172]
+                );
+                assert_eq!(start, 0x4f000);
+                assert_eq!(
+                    &bytes[start..start + 8],
+                    &[72, 14, 56, 142, 220, 81, 87, 14]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn kernel_rejects_bad_boundaries_marker_gap_and_mapped_data() {
+        for (n, total) in [(0x49a84, 4096), (0x4aa84, 0x44004), (0x4aa94, 4096)] {
+            assert!(files(&kernel(n, total).0, 4).is_err());
+        }
+        let (mut bytes, start) = kernel(0x4aa84, 4096);
+        for pos in [
+            0x4eba4 - 8,
+            0x4eba4 - 1,
+            start - 14,
+            start - 1,
+            start,
+            start + 16,
+            start + 4095,
+        ] {
+            bytes[pos] ^= 1;
+            assert!(files(&bytes, 4).is_err(), "{pos:#x}");
+            bytes[pos] ^= 1;
+        }
+        bytes[start + 12..start + 16].fill(255);
+        assert!(files(&bytes, 4).is_err());
+    }
+
+    #[test]
+    fn kernel_rejects_resealed_bad_extents_and_drawers() {
+        let (mut bytes, start) = kernel(0x4aa84, 4096);
+        let drw = 4096 - 200;
+        for pos in [
+            8,
+            12,
+            27,
+            28,
+            32,
+            36,
+            40,
+            44,
+            drw,
+            drw + 172,
+            drw + 196,
+            drw + 199,
+        ] {
+            let gfx = &mut bytes[start..start + 4096];
+            sdk_map(gfx, start);
+            let mask = if pos == 27 { 0x40 } else { 1 };
+            gfx[pos] ^= mask;
+            let crc = gfx_crc(gfx);
+            gfx[16..20].copy_from_slice(&crc.to_le_bytes());
+            sdk_map(gfx, start);
+            assert!(files(&bytes, 4).is_err(), "{pos:#x}");
+            bytes[start + pos] ^= mask;
+        }
     }
 
     #[test]
