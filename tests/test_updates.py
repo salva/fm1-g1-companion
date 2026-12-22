@@ -205,6 +205,20 @@ class Startup(unittest.TestCase):
 
 
 class Migration(unittest.TestCase):
+    def test_import_only_free_numbered_projects(self):
+        work = struct.pack('<4sII', b'G1W1', 3344, 0) + bytes(3344)
+        with patch.object(sounds, 'read_records', return_value=b''):
+            for key in (0, 7, 33):
+                with self.assertRaisesRegex(ValueError, 'unavailable'):
+                    updates.compact(b'', 0x71, 0x71, {7: work}, original=b'',
+                                    named=True, projects={key: work})
+            sectors = updates.compact(b'', 0x71, 0x71, {}, original=b'',
+                                      named=True, projects={1: work, 32: work})
+        roots = [s[j:j+256] for s in sectors.values() for j in range(256,3840,256)
+                 if s[j:j+5] == b'G1PG\2']
+        self.assertEqual([struct.unpack_from('<Q', p, 40)[0] for p in roots],
+                         [sounds.packed_name(n) | (1 << 60) for n in ('01.g1', '32.g1')])
+
     def test_drawer_template_and_flat_upgrade(self):
         flat = gfx_app(migration_pair(drawers=False)[1])
         tree = gfx_app(migration_pair()[1])

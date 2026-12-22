@@ -430,7 +430,8 @@ def packbits(data):
 
 def resource_pages(key, data, epoch):
     """Publish a new immutable compressed file, with its root last."""
-    require(key in (0, FACTORY_KEY, STARTUP) and 0 < len(data) <= 24576, 'invalid migration resource')
+    require((0 <= key <= 32 or key in (FACTORY_KEY, STARTUP)) and
+            0 < len(data) <= 24576, 'invalid migration resource')
     root = bytearray(ERASED[:256])
     parts = (len(data)+1639)//1640
     for i in range(parts):
@@ -486,7 +487,7 @@ def without_startup(pages):
 
 
 def compact(old, old_first, first, files, *, original, fresh=False, named=False,
-            startup=None, preserve_startup=False):
+            startup=None, preserve_startup=False, projects=None):
     live = b'' if fresh else sounds.read_records(old, old_first, 'pages')
     sectors = [*range(first, 0xe0), *range(0xe5, 0xff)]
     wear, pages, epoch = {}, [], 0
@@ -516,6 +517,12 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
         require(len(roots) == 1 and roots[0][32] == 1 and struct.unpack_from('<Q', roots[0], 40)[0] == STARTUP,
                 'invalid startup.fs flags or fragments; supply --startup')
     require(sum(k >= 35 for k in files) <= 29, 'G1FS journal exceeds 29 dynamic names')
+    for slot, song in sorted((projects or {}).items()):
+        require(named and not fresh and 1 <= slot <= 32 and slot not in files,
+                f'project slot unavailable: {slot}')
+        pages.extend(resource_pages(slot, song, epoch))
+        epoch = int.from_bytes(pages[-1][8:16], 'little')
+        files[slot] = song
     if fresh:
         cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
         files[0] = subprocess.check_output([cli, 'factory-work'])
@@ -555,7 +562,7 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
     return result
 
 
-def prepare(snapshot, update, replace_sounds=False, startup=None):
+def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
@@ -612,8 +619,12 @@ def prepare(snapshot, update, replace_sounds=False, startup=None):
         require(startup is None, '--startup requires G1I4 firmware')
     flash = bytearray(old)
     flash[0x4000:first*4096] = base[0x4000:first*4096]
+    if projects:
+        require(installed and first == old_first and flash[:first*4096] == old[:first*4096]
+                and replacement is None, 'project import requires the installed G1I4 build')
     sectors = compact(source, old_first, first, files, original=old, fresh=fresh,
-                      named=named, startup=replacement, preserve_startup=installed and startup is None)
+                      named=named, startup=replacement, preserve_startup=installed and startup is None,
+                      projects=projects)
     for s, sector in sectors.items():
         flash[s*4096:(s+1)*4096] = sector
     for key, work in files.items():
