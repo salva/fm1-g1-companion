@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+import zlib
 from zlib import crc32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,6 +28,17 @@ FACTORY = '/system/factory.bin'
 RECOVERY = '/system/recovery.bin'
 # Only this reviewed RAM loader understands the migration receipt and map 4.
 LOADER_SHA256 = 'f5ff86050faead5a90b9725da3fabe262df60ae37fe303db843d65432bf3c3f5'
+NAME_MASK = (1 << 60) - 1
+GFX_ENTRY = struct.Struct('<QIIII')
+OWNERS = (*sounds.ENGINES, 'moon')
+BANKS = {'mixed.sm': 83276, 'drums.sm': 25696}
+SOURCES = {f'{o}/config.json': o+'.js' for o in OWNERS}
+SOURCES.update({'moon/display.fs': 'moon.fs', 'moon/extension.c': 'moon.c'})
+# Admit exactly the stock + Moon profile. Sorting by identity also excludes
+# malformed names, duplicates and all reserved journal slots.
+GFX_NAMES = sorted([*BANKS, *SOURCES.values(), 'moon.pi', 'transprt.bc', 'buttons.bc',
+                    'policy.bc', *(o+ext for o in OWNERS for ext in ('.bc', '.pr'))],
+                   key=sounds.packed_name)
 
 
 def require(ok, message):
@@ -150,10 +162,143 @@ def rebind_displays(previous, target):
     return result
 
 
+def unpackbits(data, size):
+    out = bytearray()
+    pos = 0
+    while pos < len(data):
+        token = data[pos]
+        n = (token & 127)+1
+        end = pos+1+(1 if token & 128 else n)
+        require(end <= len(data) and len(out)+n <= size, 'invalid GFX1 PackBits token')
+        out.extend(data[pos+1:end] * (n if token & 128 else 1))
+        pos = end
+    return bytes(out)
+
+
+def gfx_files(data):
+    count = len(GFX_NAMES)
+    at = 20 + count*GFX_ENTRY.size
+    require(len(data) >= at and not len(data) % 4 and data[:8] == b'G1FSGFX1' and
+            word(data, 8) == count and word(data, 12) == len(data) and
+            word(data, 16) == crc32(data[:16]+data[20:]), 'invalid GFX1 header or CRC')
+    files = {}
+    for i, name in enumerate(GFX_NAMES):
+        entry, offset, stored, size, crc = GFX_ENTRY.unpack_from(data, 20+i*GFX_ENTRY.size)
+        compressed = bool(entry & (1 << 60))
+        require(entry & NAME_MASK == sounds.packed_name(name) and
+                entry >> 61 == (3 if name == 'moon.pi' else 2) and
+                not (compressed and name in BANKS), f'{name}: invalid GFX1 name or flags')
+        end = at+stored
+        require(offset == at and end <= len(data) and 0 < stored <= size <= pkg.APP_SLOT and
+                compressed == (stored < size) and size == BANKS.get(name, size),
+                f'{name}: invalid GFX1 extent')
+        raw = data[at:end]
+        logical = unpackbits(raw, size) if compressed else raw
+        at = (end+3) & ~3
+        require(not any(data[end:at]) and len(logical) == size and crc32(logical) == crc,
+                f'{name}: invalid GFX1 padding, size or CRC')
+        files[name] = logical
+    require(at == len(data) and files['mixed.sm'][-4:] == bytes(4) and
+            len(files['moon.pi']) <= 2048, 'invalid GFX1 payload')
+    for owner in OWNERS:
+        record = files[owner+'.pr']
+        display = 255 if owner == 'moon' else sounds.ENGINES.index(owner)
+        native = sounds.packed_name('moon.pi') if owner == 'moon' else 0
+        require(len(record) == 44 and record[18] == display and
+                record[24:] == struct.pack('<IQQ', crc32(owner.encode()),
+                                           sounds.packed_name(owner+'.bc'), native),
+                f'{owner}: invalid GFX1 preset identity or reference')
+    require(files['moon.bc'] == sounds.compile_display(files['moon.fs'].decode(), True),
+            'GFX1 custom display differs from source')
+    return files
+
+
+def gfx_tail(app):
+    # The executable can itself contain the magic as a string literal.
+    end = 0x120+word(app, 40)
+    pos = app.rfind(b'G1FSGFX1', 0x120, end)
+    while pos >= 0:
+        if not pos % 4 and pos+20 <= end and pos+word(app, pos+12) == end:
+            return bytes(app[pos:end])
+        pos = app.rfind(b'G1FSGFX1', 0x120, pos)
+    return None
+
+
+def legacy_asset(data, size):
+    """Decode bounded SND2 LSB-first 12:4 LZSS, including overlapping matches."""
+    out = bytearray()
+    pos = 0
+    while pos < len(data):
+        flags = data[pos]
+        pos += 1
+        require(pos < len(data), 'empty SND2 token group')
+        for bit in range(8):
+            if pos == len(data):
+                break
+            if flags & (1 << bit):
+                require(pos+2 <= len(data), 'short SND2 match')
+                token, = struct.unpack_from('<H', data, pos)
+                pos += 2
+                distance = (token & 4095)+1
+                require(distance <= len(out), 'invalid SND2 match')
+                for _ in range(3+(token >> 12)):
+                    out.append(out[-distance])
+            else:
+                out.append(data[pos])
+                pos += 1
+            require(len(out) <= size, 'oversized SND2 asset')
+    require(len(out) == size, 'short SND2 asset')
+    return bytes(out)
+
+
+def check_snd2(previous, files):
+    """Prove a lossless transition without executing or relinking backup code."""
+    _, programs = sounds.stock_files(previous)
+    _, _, _, count, samples, drums, start, _ = sounds.HEADER.unpack_from(previous)
+    require(count == len(OWNERS) and previous[samples:drums] == files['mixed.sm'] and
+            previous[drums:drums+25696] == files['drums.sm'], 'incompatible SND2 bank or samples')
+    stream = zlib.decompressobj()
+    try:
+        raw = stream.decompress(previous[start:], 1048576)
+    except zlib.error as error:
+        raise ValueError('invalid SND2 sources') from error
+    require(stream.eof and not stream.unused_data, 'invalid SND2 source archive')
+    pairs = json.loads(raw, object_pairs_hook=tuple)
+    require(isinstance(pairs, tuple) and len(pairs) == len(SOURCES) and
+            dict(pairs) == {path: files[name].decode() for path, name in SOURCES.items()},
+            'incompatible SND2 source files')
+    owners = {crc32(o.encode()): o for o in OWNERS}
+    for i in range(count):
+        pos = sounds.HEADER.size + i*sounds.ENTRY.size
+        identity, program, native, packed, size = sounds.ENTRY.unpack_from(previous, pos)[-5:]
+        owner = owners.pop(identity, None)
+        require(owner and previous[pos:pos+28] == files[owner+'.pr'][:28],
+                'incompatible SND2 preset identity or metadata')
+        if owner != 'moon':
+            require(not any((program, native, packed, size)), 'unexpected SND2 custom asset')
+            continue
+        require(program == programs and program+4 <= start and native+packed == start and
+                0 < size <= 2048, 'invalid SND2 module geometry')
+        length, coded = struct.unpack_from('<HH', previous, program)
+        require(program+4+coded == native and
+                legacy_asset(previous[program+4:native], length) == files['moon.bc'],
+                'incompatible SND2 custom display')
+        # Native addresses belong to the target linker. Validate the old
+        # stream but bind the new RAM module by source and preset references.
+        legacy_asset(previous[native:start], size)
+
+
+def check_namespace(files, immutable):
+    live = {sounds.packed_name(sounds.default_name(k)) if k < 64 else k & NAME_MASK
+            for k in files}
+    for name in immutable:
+        require(sounds.packed_name(name) not in live, f'GFX1 name collision: {name}')
+
+
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    named = data[:4] == b'G1N4'
+    named = data[:4] in (b'G1N4', b'G1X4')
     require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
             sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
@@ -163,6 +308,11 @@ def template(path):
     require(product.startswith('FM-1_471') and 64 < len(loader) <= 0x4d00 and
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
+    gfx = gfx_tail(app)
+    if data[:4] == b'G1X4':
+        require(gfx, 'missing or misplaced GFX1 volume')
+        return flash, loader, product, first, gfx_files(gfx), named
+    require(gfx is None, 'GFX1 requires G1X4')
     pos, lib = library(app)
     sounds.stock_files(lib)
     require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND2 placement')
@@ -319,14 +469,27 @@ def prepare(snapshot, update, replace_sounds=False):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
+    gfx = isinstance(lib, dict)
     old_first = None
+    old_gfx = None
     if not fresh and meta['map'] == 4:
-        old_first, _ = layout(old)
-    if not fresh and meta['map'] >= 3 and not replace_sounds:
-        app = bytearray(old[0x4000:pkg.FLASH_SIZE])
-        pkg.sfc(app, 0, len(app), 0, pkg.KEY)
-        _, previous = library(app)
-        if previous != lib:
+        old_first, app = layout(old)
+        old_gfx = gfx_tail(app)
+    if old_gfx:
+        require(gfx, 'cannot downgrade GFX1 sound library')
+        for name, data in gfx_files(old_gfx).items():
+            if name == 'moon.bc' or not name.endswith(('.bc', '.pi')):
+                require(lib[name] == data, f'incompatible GFX1 asset: {name}')
+    elif not fresh and meta['map'] >= 3 and (gfx or not replace_sounds):
+        if old_first is None:
+            app = bytearray(old[0x4000:pkg.FLASH_SIZE])
+            pkg.sfc(app, 0, len(app), 0, pkg.KEY)
+        pos, previous = library(app)
+        if gfx:
+            require((pos+len(previous)+3) & ~3 == word(app, 40)+0x120,
+                    'unexpected source SND2 placement')
+            check_snd2(previous, lib)
+        elif previous != lib:
             base, first = with_library(base, rebind_displays(previous, lib))
     # Map 2 never owned the extra map 3 sectors. Do not resurrect stale
     # records from them even if their headers happen to be valid GFP1.
@@ -336,6 +499,8 @@ def prepare(snapshot, update, replace_sounds=False):
         for s in (*range(0x97, 0xa3), *range(0xc8, 0xe0), *range(0xe5, 0xfc)):
             source[s*4096:(s+1)*4096] = ERASED
     files = {} if fresh else sounds.projects(source, old_first)
+    if gfx:
+        check_namespace(files, lib)
     flash = bytearray(old)
     flash[0x4000:first*4096] = base[0x4000:first*4096]
     for s, sector in compact(source, old_first, first, files, original=old, fresh=fresh, named=named).items():

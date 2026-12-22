@@ -1,12 +1,91 @@
 """Offline update admission and recovery; no hardware or SDK required."""
 import unittest
 import json
+import struct
 import tempfile
+import zlib
 from pathlib import Path
 from unittest.mock import patch, Mock
 
 from fm1 import updates
 import fm1_install
+import gfx1
+import sounds
+
+
+def migration_pair():
+    """Tiny synthetic programs, real sample geometry and firmware packer."""
+    owners = [*sounds.ENGINES, 'moon']
+    sources = {o+'/config.json': '{"name":"'+o+'"}' for o in owners}
+    sources.update({'moon/display.fs': ': draw ( -- ) ;', 'moon/extension.c': '/* native */'})
+    samples = 32+len(owners)*sounds.ENTRY.size
+    data = bytearray(samples)
+    data.extend(bytes(83276+25696))
+    data.extend(sounds.art_block(dict.fromkeys(sounds.ENGINES, b'\1\0\1\0x'), len(data)))
+    program = len(data)
+    data.extend(struct.pack('<HH', 1, 2)+b'\0\0')
+    native = len(data)
+    data.extend(b'\0old')
+    start = len(data)
+    data.extend(zlib.compress(json.dumps(sources).encode()))
+    files = {'mixed.sm': bytes(83276), 'drums.sm': bytes(25696), 'moon.pi': b'new',
+             'moon.fs': sources['moon/display.fs'].encode(), 'moon.c': b'/* native */',
+             'transprt.bc': b'a', 'policy.bc': b'b', 'buttons.bc': b'c'}
+    for i, owner in enumerate(owners):
+        moon = owner == 'moon'
+        pos = 32+i*sounds.ENTRY.size
+        assets = (program, native, 4, 3) if moon else (0, 0, 0, 0)
+        sounds.ENTRY.pack_into(data, pos, owner.encode(), 0, 255, 255 if moon else i,
+                               1, 2, 3, 4, 1, zlib.crc32(owner.encode()), *assets)
+        files[owner+'.pr'] = bytes(data[pos:pos+28])+struct.pack(
+            '<QQ', sounds.packed_name(owner+'.bc'), sounds.packed_name('moon.pi') if moon else 0)
+        files[owner+'.js'] = sources[owner+'/config.json'].encode()
+        files[owner+'.bc'] = b'\0' if moon else b'x'*300
+    sounds.HEADER.pack_into(data, 0, b'G1FS', b'SND2', len(data), len(owners),
+                            samples, samples+83276, start, 0)
+    struct.pack_into('<I', data, 28, zlib.crc32(data[:28]+data[32:]))
+    return data, gfx1.pack({n: (v, n == 'moon.pi') for n, v in files.items()})
+
+
+class Extents(unittest.TestCase):
+    def test_snd2_equivalence_and_relink(self):
+        old, volume = migration_pair()
+        files = updates.gfx_files(volume)
+        updates.check_snd2(old, files)
+        for name in ('moon.c', 'moon.fs', 'cozy.js', 'moon.bc', 'mixed.sm', 'drums.sm',
+                     'moon.pr', 'cozy.pr'):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                updates.check_snd2(old, {**files, name: b'!'+files[name][1:]})
+
+    def test_directory_checks_survive_resealed_volume(self):
+        _, volume = migration_pair()
+        size = len(volume)
+        for offset in (8, 12, 16, 20, 28, 32, 36, 40, size-1):
+            with self.subTest(offset=offset), self.assertRaises(ValueError):
+                damaged = bytearray(volume)
+                damaged[offset] ^= 1
+                if offset != 16:
+                    struct.pack_into('<I', damaged, 16, zlib.crc32(damaged[:16]+damaged[20:]))
+                updates.gfx_files(damaged)
+        for flag in (1, 2, 4, 8):
+            damaged = bytearray(volume)
+            damaged[27] ^= flag << 4
+            struct.pack_into('<I', damaged, 16, zlib.crc32(damaged[:16]+damaged[20:]))
+            with self.subTest(flag=flag), self.assertRaises(ValueError):
+                updates.gfx_files(damaged)
+
+    def test_placement_and_masked_namespace(self):
+        _, volume = migration_pair()
+        app = bytearray(0x120)+b'G1FSGFX1'+volume
+        struct.pack_into('<I', app, 40, len(app)-0x120)
+        self.assertEqual(updates.gfx_tail(app), volume)
+        app.extend(bytes(4))
+        struct.pack_into('<I', app, 40, len(app)-0x120)
+        self.assertIsNone(updates.gfx_tail(app))
+        names = updates.gfx_files(volume)
+        updates.check_namespace({0, 33, 34, (1 << 60) | sounds.packed_name('other.js')}, names)
+        with self.assertRaisesRegex(ValueError, 'collision'):
+            updates.check_namespace({(1 << 60) | sounds.packed_name('moon.pi')}, names)
 
 
 class Migration(unittest.TestCase):
