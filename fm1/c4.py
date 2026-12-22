@@ -83,6 +83,12 @@ class Node:
     data: bytes | None = None
 
 
+# H1State v9 and H1SG use counted parts. Zero means no part; only LAVA
+# has a ninth algorithm. H1LP v1 instead tags 14 eight-algorithm instruments.
+PARTS = {0, 90} | {1+9*i+a for i in range(16) for a in range(8)}
+OLD_PARTS = {0, *range(0x80, 0xf0)}
+
+
 def check_project(data, slot):
     """Validate G1W1 before publishing a work ROOT or a loadable numbered slot."""
     error = f'invalid G1 project {slot}'
@@ -91,6 +97,9 @@ def check_project(data, slot):
     require(state in (3344, 3348) and 12+state+length == len(data) and
             data[12:17] == b'H1H1\x09' and 40 <= data[24] <= 240 and data[25] <= 100,
             error+' state')
+    h1 = data[12:12+3344]
+    require(PARTS.issuperset(h1[973:1485]) and PARTS.issuperset(h1[3085:3341:16]),
+            error+' state part')
     # work_load skips the optional four-byte sound identity before h1_loop_load.
     loop = data[12+state:]
     require(12 <= length <= 16396+2352 and loop[:4] == b'H1LP' and loop[4] in (1, 2),
@@ -99,8 +108,11 @@ def check_project(data, slot):
     split = 12+8*count
     require(count <= 2048 and 24 <= ticks <= 61440 and split <= length, error+' loop bounds')
     # Refuse events the firmware would silently discard or mask on load.
-    for tick, note, layer, velocity in struct.iter_unpack('<HB2xBBx', loop[12:split]):
-        require(tick < ticks and note < 128 and layer <= 16 and velocity < 128, error+' event')
+    parts = OLD_PARTS if loop[4] == 1 else PARTS
+    for tick, note, flags, part, layer, velocity, reserved in struct.iter_unpack('<H6B', loop[12:split]):
+        # Bit 7 is the recorder's transient played-this-pass marker.
+        require(tick < ticks and note < 128 and not flags & ~0x81 and part in parts and
+                layer <= 16 and velocity < 128 and not reserved, error+' event')
     song = loop[split:]
     # h1_loop_load also recognizes loop-only and pre-arrangement records.
     if not song:
@@ -109,6 +121,8 @@ def check_project(data, slot):
             song[5] <= 7 and song[6] < 5 and song[8] <= 2 and song[10] <= 1, error+' song')
     if len(song) == 2352:
         require(song[2316] <= 1 and song[2316] <= song[2317] <= 16, error+' arrangement')
+    require(PARTS.issuperset(song[524:1036]) and PARTS.issuperset(song[2060:2316:16]),
+            error+' song part')
     for i, note in enumerate(song[12:524]):
         require(not note or (note <= 128 and song[1036+i] <= 127 and song[1548+i] <= 16),
                 error+' step')

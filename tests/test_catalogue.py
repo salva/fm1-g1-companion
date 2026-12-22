@@ -133,6 +133,28 @@ class Catalogue(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'project 21'):
             u.prepare(self.before, self.target, projects={21: bytes(12+3344)})
 
+    def test_project_parts_and_event_flags(self):
+        data = bytearray(project())
+        loop = 12+3344
+        song = loop+20
+        data[loop+15] = 0x81
+        for version, valid, invalid in [(1, (0, 128, 239), (1, 127, 240, 255)),
+                                        (2, (0, 1, 90, 143), (9, 81, 144, 255))]:
+            data[loop+4] = version
+            for part in valid:
+                data[loop+16] = part
+                c4.check_project(data, 0)
+            for part in invalid:
+                data[loop+16] = part
+                with self.subTest(version=version, part=part), self.assertRaisesRegex(ValueError, 'event'):
+                    c4.check_project(data, 0)
+        data[loop+16] = 1
+        for at in (loop+15, loop+19, 12+973, 12+3085, song+524, song+2060+15*16):
+            bad = data.copy()
+            bad[at] = 255
+            with self.subTest(at=at), self.assertRaises(ValueError):
+                c4.check_project(bad, 0)
+
     def test_empty_journal_rejected(self):
         path = self.tmp/'empty'
         path.write_bytes(b'')
