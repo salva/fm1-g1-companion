@@ -10,6 +10,18 @@ import fm1_install
 
 
 class Migration(unittest.TestCase):
+    def test_named_upgrade_and_downgrade_guard(self):
+        image = bytearray(b'\xff'*1048576)
+        files = {}
+        with patch.object(updates.subprocess, 'check_output', return_value=b'work'):
+            sectors = updates.compact(None, None, 0x6d, files, original=image, fresh=True, named=True)
+        for s, sector in sectors.items():
+            image[s*4096:(s+1)*4096] = sector
+        self.assertIn((0x1d870000002d23d7).to_bytes(8, 'little'), image)
+        self.assertEqual(updates.sounds.projects(image, 0x6d), {0:b'work'})
+        with self.assertRaisesRegex(ValueError, 'older firmware'):
+            updates.compact(image, 0x6d, 0x6d, files, original=image)
+
     def test_foreign_dump_requires_matching_receipt(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'unit.bin'

@@ -153,8 +153,9 @@ def rebind_displays(previous, target):
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    require(len(raw) > 1044+pkg.FLASH_SIZE and data[:4] == b'G1U4' and
-            sha256(raw).digest() == data[4:36], 'damaged G1 update')
+    named = data[:4] == b'G1N4'
+    require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
+            sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
     flash = raw[1044:1044+pkg.FLASH_SIZE]
     loader = raw[1044+pkg.FLASH_SIZE:]
@@ -165,7 +166,7 @@ def template(path):
     pos, lib = library(app)
     sounds.stock_files(lib)
     require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND2 placement')
-    return flash, loader, product, first, lib
+    return flash, loader, product, first, lib, named
 
 
 def seal(page):
@@ -244,7 +245,27 @@ def resource_pages(key, data, epoch):
     yield seal(root)
 
 
-def compact(old, old_first, first, files, *, original, fresh=False):
+def root_format(page, named):
+    """Translate only during offline compaction; DATA and revision IDs survive."""
+    if page[:5] != b'G1PG\x02':
+        return page
+    key = struct.unpack_from('<H', page, 18)[0]
+    if key == 65535:
+        require(named, 'older firmware cannot mount named G1FS files')
+        return page
+    if not named:
+        return page
+    require(key < 64, 'invalid legacy key')
+    entry = sounds.packed_name(sounds.default_name(key))
+    if key < 48 and key != 33:
+        entry |= 1 << 60
+    p = bytearray(page)
+    struct.pack_into('<H', p, 18, 65535)
+    struct.pack_into('<Q', p, 40, entry)
+    return seal(p)
+
+
+def compact(old, old_first, first, files, *, original, fresh=False, named=False):
     live = b'' if fresh else sounds.read_records(old, old_first, 'pages')
     sectors = [*range(first, 0xe0), *range(0xe5, 0xff)]
     wear, pages, epoch = {}, [], 0
@@ -287,7 +308,7 @@ def compact(old, old_first, first, files, *, original, fresh=False):
             struct.pack_into('<4s4sQI4xI', h, 0, b'G1FS', b'GFP1', epoch, wear.get(s, 0)+1, s)
             sector[:256] = seal(h)
             for j, p in enumerate(pages[:14], 1):
-                sector[j*256:(j+1)*256] = p
+                sector[j*256:(j+1)*256] = root_format(p, named)
             del pages[:14]
         result[s] = sector
     require(not pages, 'migration overflow')
@@ -297,7 +318,7 @@ def compact(old, old_first, first, files, *, original, fresh=False):
 def prepare(snapshot, update, replace_sounds=False):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
-    base, loader, product, first, lib = template(update)
+    base, loader, product, first, lib, named = template(update)
     old_first = None
     if not fresh and meta['map'] == 4:
         old_first, _ = layout(old)
@@ -317,7 +338,7 @@ def prepare(snapshot, update, replace_sounds=False):
     files = {} if fresh else sounds.projects(source, old_first)
     flash = bytearray(old)
     flash[0x4000:first*4096] = base[0x4000:first*4096]
-    for s, sector in compact(source, old_first, first, files, original=old, fresh=fresh).items():
+    for s, sector in compact(source, old_first, first, files, original=old, fresh=fresh, named=named).items():
         flash[s*4096:(s+1)*4096] = sector
     for key, work in files.items():
         if key <= 32:
