@@ -11,8 +11,7 @@ import 'session.dart';
 
 const _limit = 4 << 20;
 String _name(FileSystemEntity f) => f.path.split('/').last;
-File _neighbor(File f) =>
-    File('${f.path.substring(0, f.path.length - 4)}.json');
+bool _supported(String name) => name.endsWith('.json') || name.endsWith('.zip');
 FileSystemEntityType _type(FileSystemEntity f) =>
     FileSystemEntity.typeSync(f.path, followLinks: false);
 
@@ -38,9 +37,7 @@ class Take {
   }) : title = title ?? _name(file);
   String get id => _name(file.parent);
   String get shortId => id.split('-').last;
-  String get type =>
-      paired ? 'BIN + JSON' : file.path.split('.').last.toUpperCase();
-  bool get paired => receipt['pair'] == true;
+  String get type => file.path.split('.').last.toUpperCase();
   String? get hash => receipt['hash'];
   DateTime? get imported => receipt['origin'] == 'Importación'
       ? DateTime.parse(receipt['at']).toLocal()
@@ -77,16 +74,7 @@ class Library {
         .toString();
   }
 
-  // Preserve v1 single-file hashes. A pair binds both byte streams in order.
-  Future<String> fingerprint(File file) async {
-    final first = await _digest(file, _limit);
-    if (!file.path.endsWith('.bin') ||
-        _type(_neighbor(file)) == FileSystemEntityType.notFound) {
-      return first;
-    }
-    final second = await _digest(_neighbor(file), 65536);
-    return sha256.convert(utf8.encode('BIN+JSON:$first:$second')).toString();
-  }
+  Future<String> fingerprint(File file) => _digest(file, _limit);
 
   static Future<Library> open() async {
     final support = await getApplicationSupportDirectory();
@@ -126,7 +114,7 @@ class Library {
         name == '.' ||
         name.isEmpty ||
         data['origin'] is! String ||
-        data['pair'] is! bool ||
+        !_supported(name) ||
         !RegExp(r'^[a-f0-9]{64}$').hasMatch(data['hash'] as String)) {
       throw const FormatException();
     }
@@ -140,7 +128,6 @@ class Library {
     String hash,
     String origin, {
     String? original,
-    String? metadata,
   }) {
     if (_type(_record(id)) != FileSystemEntityType.notFound) {
       throw const MissingTake();
@@ -152,9 +139,7 @@ class Library {
       'hash': hash,
       'origin': origin,
       'at': DateTime.now().toUtc().toIso8601String(),
-      'pair': metadata != null,
       'original': original ?? _name(file),
-      'metadata': metadata,
     });
   }
 
@@ -180,7 +165,7 @@ class Library {
         known == null ? 'Primera lectura local' : 'Referencia de sesión v1',
       );
       // Remember that migration occurred even if the receipt is later lost.
-      // Otherwise a changed legacy file could become its own new baseline.
+      // Otherwise a changed file could become its own new baseline.
       _save(_record(id, 'labels'), {'collections': <String>[]});
     }
   }
@@ -202,9 +187,6 @@ class Library {
       }
       final data = _receipt(_name(file.parent));
       if (data['file'] != _name(file) ||
-          data['pair'] !=
-              (file.path.endsWith('.bin') &&
-                  _type(_neighbor(file)) == FileSystemEntityType.file) ||
           await fingerprint(file) != data['hash']) {
         throw const MissingTake();
       }
@@ -233,19 +215,13 @@ class Library {
         final files = exists
             ? await dir
                   .list(followLinks: false)
-                  .where((e) => e is File && !e.path.endsWith('.partial'))
+                  .where((e) => e is File && _supported(e.path))
                   .cast<File>()
                   .toList()
             : <File>[];
-        if (files.isNotEmpty) {
-          file = files.firstWhere(
-            (e) => e.path.endsWith('.bin'),
-            orElse: () => files.first,
-          );
-        }
+        if (files.isNotEmpty) file = files.first;
         if (_type(_record(id)) == FileSystemEntityType.notFound) {
           if (file == null) continue;
-          // Legacy imports always published one file, never infer a pair.
           if (files.length != 1) throw const FormatException();
           await _migrate(file);
         }
@@ -311,17 +287,13 @@ class Library {
     return importFile(file.name, file.readAsByteStream());
   }
 
-  Future<void> _copy(File file, Stream<List<int>> stream, int limit) async {
+  Future<void> _copy(File file, Stream<List<int>> stream) async {
     final sink = await file.open(mode: FileMode.write);
     var size = 0;
     try {
       await for (final chunk in stream) {
-        if ((size += chunk.length) > limit) {
-          throw ImportError(
-            limit == _limit
-                ? 'El archivo supera 4 MiB.'
-                : 'Los metadatos superan 64 KiB.',
-          );
+        if ((size += chunk.length) > _limit) {
+          throw ImportError('El archivo supera 4 MiB.');
         }
         await sink.writeFrom(chunk);
       }
@@ -334,22 +306,13 @@ class Library {
   Future<File> importFile(
     String name,
     Stream<List<int>> input, {
-    String? metadata,
-    Stream<List<int>>? sidecar,
-    Future<bool> Function(FlashCheck)? confirm,
     Take? relocate,
   }) async {
     final ext = name.split('.').last.toLowerCase();
     if (name.length > 1024 ||
         !name.contains('.') ||
-        !['bin', 'json', 'zip'].contains(ext) ||
-        (metadata == null) != (sidecar == null) ||
-        (relocate != null && relocate.paired != (sidecar != null)) ||
-        (metadata != null &&
-            (metadata.length > 1024 ||
-                ext != 'bin' ||
-                !metadata.toLowerCase().endsWith('.json')))) {
-      throw ImportError('Elige un BIN, ZIP o JSON compatible.');
+        !['json', 'zip'].contains(ext)) {
+      throw ImportError('Elige un ZIP G1 verificado o un proyecto JSON G1W1.');
     }
     final dir = await root.createTemp('pending-');
     final id =
@@ -365,11 +328,13 @@ class Library {
     final file = File('${dir.path}/$filename');
     try {
       if (!filename.endsWith('.$ext')) throw const MissingTake();
-      await _copy(file, input, _limit);
-      if (sidecar != null) await _copy(_neighbor(file), sidecar, 65536);
+      await _copy(file, input);
       final hash = await fingerprint(file);
-      if (confirm != null && !await confirm(await inspectFlash(file.path))) {
-        throw AbiError(2);
+      if (ext == 'zip') {
+        final check = await inspectFlash(file.path);
+        if (check.error != null) throw ImportError(check.error!);
+      } else {
+        await abi.load(file.path);
       }
       if (hash != await fingerprint(file)) throw const MissingTake();
       Directory? displaced;
@@ -387,14 +352,7 @@ class Library {
           );
         }
       } else {
-        _register(
-          id,
-          file,
-          hash,
-          'Importación',
-          original: name,
-          metadata: metadata,
-        );
+        _register(id, file, hash, 'Importación', original: name);
       }
       try {
         await dir.rename(dest.path);

@@ -12,7 +12,7 @@ typedef Pair = ({int id, int input, int output});
 typedef Step = Map<String, dynamic> Function(int id, List<int> data);
 
 class _Protocol {
-  final _call = DynamicLibrary.open('libfm1_h1.so')
+  final _call = DynamicLibrary.open('libg1_core.so')
       .lookupFunction<
         Int32 Function(Uint32, Pointer<Uint8>, Size),
         int Function(int, Pointer<Uint8>, int)

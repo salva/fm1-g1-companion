@@ -256,7 +256,7 @@ void main() {
     final Json? info = project.isEmpty
         ? null
         : jsonDecode(
-            Process.runSync('../target/release/fm1-h1', [
+            Process.runSync('../target/release/g1-core', [
               'editor-info',
               project,
             ]).stdout,

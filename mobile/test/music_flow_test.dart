@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,7 +22,7 @@ const note = {
   'velocity': 77,
 };
 
-// Decode the subset of SMF emitted by H1, including running status. Check
+// Decode the subset of SMF emitted by G1, including running status. Check
 // actual attack/release times and conductor length independently of info.
 class _Midi {
   final events = <(int tick, int key, int velocity)>[];
@@ -88,7 +89,7 @@ void main() {
       Platform.environment['FM1_REFERENCE'] ??
       const String.fromEnvironment('FM1_REFERENCE');
   final abi = Abi(
-    library: DynamicLibrary.open('../target/release/libfm1_h1.so'),
+    library: DynamicLibrary.open('../target/release/libg1_core.so'),
   );
   late Directory root;
   late File take;
@@ -106,12 +107,16 @@ void main() {
     if (oddMeter) {
       // Synthetic 7/8 fixture without an FX bank. Meter is read-only in-app.
       final doc = jsonDecode(await take.readAsString());
-      final h1 = doc['h1'], record = List<int>.from(h1['record']);
+      final g1 = doc['g1'], record = List<int>.from(g1['record']);
       record[record.length - 2352 + 6] = 4;
-      h1['record'] = record;
-      h1['state'][456] = 0;
-      h1['sha256'] = sha256.convert([
-        ...List<int>.from(h1['state']),
+      g1['record'] = record;
+      g1['state'][456] = 0;
+      g1['sha256'] = sha256.convert([
+        ...List<int>.from(g1['state']),
+        if (g1['sound_id'] != null)
+          ...(ByteData(
+            4,
+          )..setUint32(0, g1['sound_id'], Endian.little)).buffer.asUint8List(),
         ...record,
       ]).toString();
       doc['music']['meter'] = [7, 8];

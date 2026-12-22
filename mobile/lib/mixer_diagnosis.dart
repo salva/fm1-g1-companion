@@ -90,7 +90,7 @@ class _Diagnosis {
       if (solos.isNotEmpty) return 'Fuera por Solo de $soloNames';
       if (song) return 'Fuera por SONG';
       if (layer!['mute']) return 'Silencio activo';
-      return 'Fuera de la máscara H1';
+      return 'Fuera de la máscara G1';
     }
     if (volume == 0) return 'Volumen a cero';
     return 'Pasan la máscara: ${_attacks(notes)}';
@@ -139,7 +139,7 @@ Future<void> showMixerDiagnosis(
               Text(d.priority),
               if (d.enabled)
                 Text(
-                  'Máscara H1: ${d.mask.contains(layer) ? 'pasa' : 'excluida'}',
+                  'Máscara G1: ${d.mask.contains(layer) ? 'pasa' : 'excluida'}',
                 ),
             ],
             if (!d.enabled)

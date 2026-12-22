@@ -1,1 +1,1 @@
-OTHER_LDFLAGS = $(inherited) -force_load "$(SRCROOT)/../../target/aarch64-apple-ios/release/libfm1_h1.a" -Wl,-u,_fm1_abi_version -Wl,-u,_fm1_v1_open -Wl,-u,_fm1_v1_poll -Wl,-u,_fm1_v1_cancel -Wl,-u,_fm1_v1_read -Wl,-u,_fm1_v1_close
+OTHER_LDFLAGS = $(inherited) -force_load "$(SRCROOT)/../../target/aarch64-apple-ios/release/libg1_core.a" -Wl,-u,_fm1_abi_version -Wl,-u,_fm1_v1_open -Wl,-u,_fm1_v1_apply -Wl,-u,_fm1_v1_poll -Wl,-u,_fm1_v1_cancel -Wl,-u,_fm1_v1_read -Wl,-u,_fm1_v1_close -Wl,-u,_fm1_catalog_inspect

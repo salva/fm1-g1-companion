@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -15,68 +14,7 @@ import 'package:fm1_mobile/main.dart';
 import 'package:fm1_mobile/session.dart';
 import 'package:material_ui/material_ui.dart';
 
-// H1: one 96-tick pass, C4 played for half of it.
-Uint8List image() {
-  final b = Uint8List(1 << 20)..fillRange(0, 1 << 20, 255);
-  void word(int at, int n) =>
-      ByteData.sublistView(b).setUint32(at, n, Endian.little);
-  int crc(int at, int length) {
-    var sum = 0xffffffff;
-    for (final x in b.getRange(at, at + length)) {
-      sum ^= x;
-      for (var i = 0; i < 8; i++) {
-        sum = (sum >> 1) ^ ((sum & 1) == 1 ? 0xedb88320 : 0);
-      }
-    }
-    return sum ^ 0xffffffff;
-  }
-
-  const state = 0xfc000, ring = 0xc8000, body = ring + 256, len = 28 + 2352;
-  b.fillRange(state, state + 4096, 0);
-  b.setAll(state, 'X0X0'.codeUnits);
-  word(state + 8, 1);
-  word(state + 12, 3344);
-  b.setAll(state + 256, 'H1H1\x09'.codeUnits);
-  b[state + 268] = 120;
-  word(state + 16, crc(state + 256, 3344));
-  word(state + 28, crc(state, 28));
-  b.setAll(ring, 'H1LR'.codeUnits);
-  word(ring + 4, 1);
-  word(ring + 8, len);
-  b.fillRange(body, body + len, 0);
-  b.setAll(body, 'H1LP'.codeUnits);
-  b.setAll(body + 4, [
-    2,
-    0,
-    2,
-    0,
-    96,
-    0,
-    0,
-    0,
-    0,
-    0,
-    60,
-    1,
-    1,
-    1,
-    99,
-    0,
-    48,
-    0,
-    60,
-    0,
-    1,
-    1,
-    0,
-    0,
-  ]);
-  b.setAll(body + 28, 'H1SG'.codeUnits);
-  b[body + 28 + 10] = 1;
-  b[body + 28 + 2060] = 1;
-  word(ring + 12, crc(body, len));
-  return b;
-}
+import '../test_driver/capture.dart';
 
 class TestLibrary extends Library {
   TestLibrary(super.root, super.abi);
@@ -84,7 +22,7 @@ class TestLibrary extends Library {
   @override
   Future<File?> pick() => selection.future;
   @override
-  Future<List<File>> entries() async => [File('${root.path}/bajo.bin')];
+  Future<List<File>> entries() async => [File('${root.path}/bajo.zip')];
   @override
   Future<String> fingerprint(File file) async =>
       sha256.convert(file.readAsBytesSync()).toString();
@@ -93,7 +31,7 @@ class TestLibrary extends Library {
 // Hold a real native result across a lifecycle transition.
 class DelayedAbi extends Abi {
   DelayedAbi()
-    : super(library: DynamicLibrary.open('../target/release/libfm1_h1.so'));
+    : super(library: DynamicLibrary.open('../target/release/libg1_core.so'));
   final release = Completer<void>();
   bool ready = false;
   @override
@@ -119,14 +57,14 @@ void resume(WidgetTester tester) {
 
 void main() {
   final abi = Abi(
-    library: DynamicLibrary.open('../target/release/libfm1_h1.so'),
+    library: DynamicLibrary.open('../target/release/libg1_core.so'),
   );
-  test('100 ciclos BIN → JSON → MIDI con la biblioteca real', () async {
+  test('100 ciclos ZIP → JSON → MIDI con la biblioteca real', () async {
     final dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
-    final bin = await File('${dir.path}/prueba.bin').writeAsBytes(image());
-    final a = await abi.load(bin.path);
-    expect(a.info['origin'], 'image_unchecked');
+    final zip = await File('${dir.path}/prueba.zip').writeAsBytes(capture());
+    final a = await abi.load(zip.path);
+    expect(a.info['origin'], 'image_checked');
     expect(a.info['attacks'], 1);
     expect(a.info['song']['duracion_segundos'], 0.5);
     expect(a.midi.take(4), 'MThd'.codeUnits);
@@ -134,21 +72,21 @@ void main() {
     if (output.isNotEmpty) {
       expect(FileSystemEntity.typeSync(output), FileSystemEntityType.notFound);
       await Directory(output).create();
-      await bin.copy('$output/prueba.bin');
+      await zip.copy('$output/prueba.zip');
       await File('$output/proyecto.json').writeAsBytes(a.project);
       await File('$output/cancion.mid').writeAsBytes(a.midi);
     }
     final project = await File('${dir.path}/canción.json')
         .writeAsBytes(a.project);
     for (var i = 0; i < 100; i++) {
-      final b = await abi.load(i.isEven ? project.path : bin.path);
+      final b = await abi.load(i.isEven ? project.path : zip.path);
       expect(b.midi, a.midi);
       expect(b.info['song'], a.info['song']);
       expect(b.project, a.project);
     }
     await project.writeAsString('{}');
     await expectLater(abi.load(project.path), throwsA(isA<AbiError>()));
-    expect((await abi.load(bin.path)).midi, a.midi);
+    expect((await abi.load(zip.path)).midi, a.midi);
   });
 
   const reference = String.fromEnvironment('FM1_REFERENCE');
@@ -165,9 +103,6 @@ void main() {
       );
       final old = jsonDecode(utf8.decode(project.project));
       final fresh = jsonDecode(utf8.decode(zip.project));
-      // Older song/1 files inherit the H1SG bar exponent (byte 5).
-      final record = old['h1']['record'] as List;
-      old['music']['bars'] ??= 1 << (record[record.length - 2352 + 5] as int);
       expect(equals(old['music']).matches(fresh['music'], {}), isTrue);
     });
   }
@@ -179,7 +114,8 @@ void main() {
       addTearDown(() => dir.delete(recursive: true));
       final lib = Library(dir, abi);
       final take = await dir.createTemp('take-');
-      final source = await File('${take.path}/bajo.bin').writeAsBytes(image());
+      final source = await File('${take.path}/bajo.zip')
+          .writeAsBytes(capture());
       await File('${take.path}/data.partial').writeAsString('incompleta');
       final digest = await lib.fingerprint(source);
       final checkpoint = Session(dir)
@@ -200,7 +136,7 @@ void main() {
         jsonEncode({
           'v': 1,
           'stage': 'idle',
-          'take': '../fuera.bin',
+          'take': '../fuera.zip',
           'sha256': digest,
         }),
       );
@@ -215,7 +151,7 @@ void main() {
     (tester) async {
       final dir = Directory.systemTemp.createTempSync();
       addTearDown(() => dir.deleteSync(recursive: true));
-      final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+      final file = File('${dir.path}/bajo.zip')..writeAsBytesSync(capture());
       final lib = TestLibrary(dir, abi);
       Session(
         dir,
@@ -234,7 +170,7 @@ void main() {
       expect(find.textContaining('reabierta y validada'), findsOneWidget);
       expect(find.textContaining('120 BPM'), findsOneWidget);
       suspend(tester);
-      file.writeAsBytesSync(image()..[0] = 42);
+      file.writeAsBytesSync(capture()..[0] = 42);
       resume(tester);
       await tester.pumpAndSettle();
       expect(find.textContaining('falta o cambió'), findsOneWidget);
@@ -246,7 +182,7 @@ void main() {
           .first
           .data!;
       expect(preview, contains('ABI 1'));
-      expect(preview, isNot(contains('bajo.bin')));
+      expect(preview, isNot(contains('bajo.zip')));
       expect(preview, isNot(contains(dir.path)));
       String? copied;
       final messenger = tester.binding.defaultBinaryMessenger;
@@ -268,7 +204,7 @@ void main() {
   ) async {
     final dir = Directory.systemTemp.createTempSync();
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+    final file = File('${dir.path}/bajo.zip')..writeAsBytesSync(capture());
     final lib = TestLibrary(dir, abi);
     await tester.pumpWidget(Companion(lib));
     await tester.pumpAndSettle();
@@ -289,11 +225,11 @@ void main() {
   ) async {
     final dir = Directory.systemTemp.createTempSync();
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/bajo.bin')..writeAsBytesSync(image());
+    final file = File('${dir.path}/bajo.zip')..writeAsBytesSync(capture());
     final delayed = DelayedAbi();
     await tester.pumpWidget(Companion(TestLibrary(dir, delayed)));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('bajo.bin'));
+    await tester.tap(find.text('bajo.zip'));
     for (var i = 0; i < 100 && !delayed.ready; i++) {
       await tester.pump(const Duration(milliseconds: 20));
     }
@@ -304,7 +240,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Validación interrumpida'), findsOneWidget);
     expect(Session(dir).restore([file]), isNull);
-    await tester.tap(find.text('bajo.bin'));
+    await tester.tap(find.text('bajo.zip'));
     await tester.pumpAndSettle();
     expect(Session(dir).restore([file])?.path, file.path);
     expect(find.textContaining('120 BPM'), findsOneWidget);
@@ -316,7 +252,7 @@ void main() {
     addTearDown(tester.view.reset);
     final dir = Directory.systemTemp.createTempSync();
     addTearDown(() => dir.deleteSync(recursive: true));
-    File('${dir.path}/bajo.bin').writeAsBytesSync(image());
+    File('${dir.path}/bajo.zip').writeAsBytesSync(capture());
     await tester.pumpWidget(Companion(TestLibrary(dir, abi)));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextFormField), 'bajo');
@@ -328,9 +264,9 @@ void main() {
     await tester.tap(find.text('Ir a Biblioteca'));
     await tester.pumpAndSettle();
     expect(find.text('bajo'), findsOneWidget);
-    await tester.tap(find.text('bajo.bin'));
+    await tester.tap(find.text('bajo.zip'));
     await tester.pumpAndSettle();
-    expect(find.text('Imagen sin referencia'), findsOneWidget);
+    expect(find.text('Captura G1 verificada'), findsOneWidget);
     expect(find.textContaining('120 BPM'), findsOneWidget);
     expect(find.text('Exportar MIDI'), findsOneWidget);
     expect(find.text('Exportar JSON'), findsOneWidget);

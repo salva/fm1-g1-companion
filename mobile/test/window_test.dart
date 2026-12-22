@@ -28,7 +28,7 @@ void main() {
         File(bruma).copySync('${folder.path}/Bruma.json');
         final library = Library(
           root,
-          Abi(library: DynamicLibrary.open('../target/release/libfm1_h1.so')),
+          Abi(library: DynamicLibrary.open('../target/release/libg1_core.so')),
         );
         t.view.devicePixelRatio = 1;
         t.view.physicalSize = Size(width.toDouble(), height.toDouble());

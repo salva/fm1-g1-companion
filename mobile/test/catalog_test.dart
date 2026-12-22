@@ -3,7 +3,8 @@ import 'dart:ffi' show DynamicLibrary;
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:crypto/crypto.dart';
+import '../test_driver/capture.dart';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fm1_mobile/abi.dart';
 import 'package:fm1_mobile/catalog.dart';
@@ -13,7 +14,7 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   final abi = Abi(
-    library: DynamicLibrary.open('../target/release/libfm1_h1.so'),
+    library: DynamicLibrary.open('../target/release/libg1_core.so'),
   );
   late Directory root;
   late Library lib;
@@ -57,54 +58,36 @@ void main() {
     expect(lib.take(a).status, 'Registro ilegible');
     await lib.verifyTake(c);
   });
-  test('Par explícito: SHA de imagen, JSON ligado, una sola fila e inválidos preservados', () async {
-    final bytes = Uint8List(1 << 20);
-    final meta = jsonEncode({
-      'model': 'FM-1',
-      'sha256': sha256.convert(bytes).toString(),
-    });
-    final a = await lib.importFile(
-      'música.BIN',
-      Stream.value(bytes),
-      metadata: 'otro.json',
-      sidecar: text(meta),
-      confirm: (result) async => result.report['external'] == true,
-    );
-    final b = await lib.importFile('otra.bin', Stream.value(bytes));
-    final bad = await lib.importFile(
-      'mal.bin',
-      Stream.value(bytes),
-      metadata: 'mal.json',
-      sidecar: text('{}'),
+  test('Sólo admite ZIP G1 verificado; compara la memoria', () async {
+    for (final name in ['x.bin', 'x.zip', 'x.json']) {
+      await expectLater(
+        lib.importFile(name, text('{}')),
+        throwsA(isA<AbiError>()),
+      );
+    }
+    for (final map in [1, 5]) {
+      await expectLater(
+        lib.importFile('x.zip', Stream.value(capture(map: map))),
+        throwsA(isA<AbiError>()),
+      );
+    }
+    expect(await lib.entries(), isEmpty);
+    final a = await lib.importFile('toma.ZIP', Stream.value(capture()));
+    final b = await lib.importFile('otra.zip', Stream.value(capture()));
+    final c = await lib.importFile(
+      'rápida.zip',
+      Stream.value(capture(bpm: 160)),
     );
     expect(await lib.entries(), hasLength(3));
-    expect(lib.take(a).type, 'BIN + JSON');
-    expect(lib.take(a).hash, isNot(lib.take(b).hash));
     expect(await lib.sameImage(a, b), isTrue);
-    expect((await lib.checkImage(b)).report['checked'], false);
-    expect((await lib.checkImage(bad)).error, contains('SHA-256'));
-    final json = File(a.path.replaceFirst(RegExp(r'\.bin$'), '.json'));
-    expect(json.readAsStringSync(), meta);
-    json.writeAsStringSync('$meta ');
-    await expectLater(lib.verifyTake(a), throwsA(isA<MissingTake>()));
-    await json.delete();
-    await expectLater(lib.verifyTake(a), throwsA(isA<MissingTake>()));
-    await lib.importFile(
-      'nueva.bin',
-      Stream.value(bytes),
-      metadata: 'nueva.json',
-      sidecar: text(meta),
-      relocate: lib.take(a),
-    );
-    await lib.verifyTake(a);
-    expect(json.readAsStringSync(), meta);
+    expect(await lib.sameImage(a, c), isFalse);
   });
   test(
     'Sin parcial visible, límites por flujo y relocalización por huella',
     () async {
       await expectLater(
         lib.importFile(
-          'x.bin',
+          'x.zip',
           Stream.fromIterable([
             Uint8List(4 << 20),
             [1],
@@ -113,33 +96,29 @@ void main() {
         throwsA(isA<ImportError>()),
       );
       await expectLater(
-        lib.importFile(
-          'x.bin',
-          text('abc'),
-          metadata: 'y.json',
-          sidecar: Stream.value(Uint8List(65537)),
-        ),
-        throwsA(isA<ImportError>()),
-      );
-      await expectLater(
         lib.importFile('x.json', Stream.error(const FileSystemException())),
         throwsA(isA<FileSystemException>()),
       );
       expect(root.listSync(), isEmpty);
-      final f = await lib.importFile('../a.json', text('original'));
+      final original = capture();
+      final f = await lib.importFile('../a.zip', Stream.value(original));
       expect((await lib.entries()).single.path, f.path);
       expect(lib.take(f).imported, isNotNull);
       await f.parent.delete(recursive: true);
       expect(await lib.entries(), isEmpty);
       expect(lib.missing.single.path, f.path);
       await expectLater(
-        lib.importFile('otro.json', text('alterado'), relocate: lib.take(f)),
+        lib.importFile(
+          'otro.zip',
+          Stream.value(capture(bpm: 160)),
+          relocate: lib.take(f),
+        ),
         throwsA(isA<MissingTake>()),
       );
       expect(f.existsSync(), false);
       await lib.importFile(
-        'otro.json',
-        text('original'),
+        'otro.zip',
+        Stream.value(original),
         relocate: lib.take(f),
       );
       await lib.verifyTake(f);
@@ -162,7 +141,7 @@ void main() {
     tester.view.physicalSize = const Size(320, 568);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final f = old('bajo.bin');
+    final f = old('bajo.zip');
     final files = (await tester.runAsync(() => lib.entries()))!;
     final bucket = PageStorageBucket();
     final opened = <File?>[];
@@ -191,9 +170,9 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(panel);
     expect(find.text('bajo'), findsOneWidget);
-    await tester.ensureVisible(find.text('bajo.bin'));
+    await tester.ensureVisible(find.text('bajo.zip'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('bajo.bin'));
+    await tester.tap(find.text('bajo.zip'));
     expect(opened.map((e) => e?.path), [null, f.path]);
   });
 
@@ -203,7 +182,7 @@ void main() {
     tester.view.physicalSize = const Size(320, 640);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    final f = old('bajo.bin');
+    final f = old('bajo.zip');
     final files = (await tester.runAsync(() => lib.entries()))!;
     lib.label(f, collections: {'Ensayo'});
     await tester.pumpWidget(
@@ -227,7 +206,7 @@ void main() {
     expect(find.text('Sin coincidencias'), findsOneWidget);
     await tester.tap(find.byTooltip('Limpiar búsqueda'));
     await tester.pumpAndSettle();
-    expect(find.text('bajo.bin'), findsOneWidget);
+    expect(find.text('bajo.zip'), findsOneWidget);
     await tester.tap(find.byTooltip('Opciones de ${lib.take(f).shortId}'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Quitar de Ensayo'));

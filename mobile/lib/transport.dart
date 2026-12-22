@@ -111,7 +111,7 @@ class Transport extends ChangeNotifier with WidgetsBindingObserver {
       _rendering = false;
       _fail(
         rendering
-            ? 'No se pudo preparar la mezcla H1.'
+            ? 'No se pudo preparar la mezcla G1.'
             : 'Salida de audio no disponible.',
       );
     }
@@ -144,7 +144,7 @@ class Transport extends ChangeNotifier with WidgetsBindingObserver {
           'Audio interrumpido. Pulsa Reproducir para continuar.',
         );
       case 'wav':
-        _fail('El WAV no coincide con la toma H1.');
+        _fail('El WAV no coincide con la toma G1.');
       case 'output':
         _fail('Falló la salida de audio.');
     }
@@ -307,7 +307,7 @@ class TransportBar extends StatelessWidget {
                     children: [
                       state,
                       Text(
-                        'H1 ${t._engine.substring(0, min(t._engine.length, 10))}',
+                        'G1 ${t._engine.substring(0, min(t._engine.length, 10))}',
                       ),
                       Text('Parte ${t.part} de ${t._parts}'),
                     ],
@@ -350,7 +350,7 @@ class TransportBar extends StatelessWidget {
                     Text('Repetir ${_clock(range.$1)} – ${_clock(range.$2)}'),
                 ],
                 if (t._frames <= 0)
-                  const Text('Mezcla WAV H1 no disponible.')
+                  const Text('Mezcla WAV G1 no disponible.')
                 else if (t._message != null)
                   Semantics(liveRegion: true, child: Text(t._message!)),
               ],

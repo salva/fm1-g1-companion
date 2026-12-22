@@ -4,6 +4,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'device_link.dart';
 
+bool supportsG1Capture(Map? info) =>
+    info?['firmware'] == 'G1' &&
+    const {2, 3, 4}.contains(info?['map']) &&
+    info?['flash_read'] == true &&
+    info?['protocol'] == 1 &&
+    info?['size'] == 1048576 &&
+    info?['page_size'] == 256;
+
 class DeviceView extends StatefulWidget {
   const DeviceView({
     super.key,
@@ -212,12 +220,7 @@ class _DeviceViewState extends State<DeviceView> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final info = _info;
-    final compatible =
-        info?['firmware'] == 'G1' &&
-        info?['flash_read'] == true &&
-        info?['protocol'] == 1 &&
-        info?['size'] == 1048576 &&
-        info?['page_size'] == 256;
+    final compatible = supportsG1Capture(info);
     return PopScope(
       canPop: !_busy,
       onPopInvokedWithResult: (popped, _) async {
@@ -310,11 +313,11 @@ class _DeviceViewState extends State<DeviceView> with WidgetsBindingObserver {
               if (info != null) ...[
                 Text(
                   'FM‑1 · ${info['firmware']} ${info['version'] ?? 'versión sin confirmar'}\n'
-                  'Perfil ${info['base'] ?? '—'} · mapa ${info['map'] ?? '—'} · protocolo ${info['protocol'] ?? '—'}',
+                  'Mapa ${info['map'] ?? '—'} · protocolo ${info['protocol'] ?? '—'}',
                 ),
                 if (!compatible)
                   const Text(
-                    'Sin lectura G1 compatible. Importa una imagen desde Biblioteca.',
+                    'Sin lectura compatible. Importa un ZIP G1 de mapa 2, 3 o 4 desde Biblioteca.',
                   )
                 else ...[
                   Text(
@@ -340,7 +343,7 @@ class _DeviceViewState extends State<DeviceView> with WidgetsBindingObserver {
           Text('Primera copia', style: Theme.of(context).textTheme.titleLarge),
           const Text(
             'Detén la reproducción y espera al autoguardado. Se lee la flash persistida, no los cambios en RAM. Cierra otras apps MIDI. No desconectes durante la lectura.\n\n'
-            'Sin G1 compatible, consulta la guía externa de primera copia (UC46). Si dudas del modelo o la alimentación, detente. Un bucle H1 no sustituye la imagen completa.',
+            'Si dudas del modelo o la alimentación, detente. Un proyecto JSON no sustituye la copia ZIP.',
           ),
         ],
       ),

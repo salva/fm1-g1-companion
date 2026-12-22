@@ -150,21 +150,6 @@ class _CatalogState extends State<CatalogView> {
     );
   }
 
-  Future<void> pair([Take? previous]) async {
-    final file = await showDialog<File>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => _PairDialog(lib, previous),
-    );
-    if (file == null || !mounted) return;
-    await widget.refresh();
-    if (mounted &&
-        !widget.busy &&
-        WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-      widget.open(file);
-    }
-  }
-
   Future<void> action(Take t, String option) async {
     final f = t.file;
     switch (option) {
@@ -177,7 +162,6 @@ class _CatalogState extends State<CatalogView> {
           lib.label(f, collections: {...t.collections, group});
         }
       case 'Relocalizar':
-        if (t.paired) return pair(t);
         final selection = await FilePicker.pickFiles();
         if (selection.isEmpty) return;
         final picked = selection.single;
@@ -195,7 +179,6 @@ class _CatalogState extends State<CatalogView> {
             t.title,
             t.id,
             'Original: ${data['original'] ?? 'Desconocido'}',
-            if (t.paired) 'Metadatos: ${data['metadata']}',
             'Captura: fecha desconocida',
             if (t.hash != null)
               '${data['origin']}: ${DateTime.parse(data['at']).toLocal()}',
@@ -253,10 +236,10 @@ class _CatalogState extends State<CatalogView> {
     ),
   );
   Iterable<Take> images(Take t) =>
-      all.where((o) => o.intact && o.type != 'JSON' && t.id != o.id);
+      all.where((o) => o.intact && o.type == 'ZIP' && t.id != o.id);
   Widget row(Take t) {
     final selected = widget.current?.path == t.file.path;
-    final image = t.type != 'JSON' && t.intact;
+    final image = t.type == 'ZIP' && t.intact;
     return Material(
       color: selected ? const Color(0xffd9eee8) : Colors.white,
       child: ListTile(
@@ -390,7 +373,7 @@ class _CatalogState extends State<CatalogView> {
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
                 child: Text(
-                  'Trae una toma del FM-1',
+                  'Trae una toma de G1',
                   style: Theme.of(context).textTheme.headlineSmall,
                 ),
               ),
@@ -403,24 +386,20 @@ class _CatalogState extends State<CatalogView> {
                   icon: const Icon(Icons.add),
                   label: const Text('Importar'),
                 ),
-                TextButton(
-                  onPressed: busy ? null : () => run(pair),
-                  child: const Text('Par BIN + JSON'),
-                ),
               ],
             ),
             if (working) const LinearProgressIndicator(),
             if (takes.isEmpty) ...[
               const SizedBox(height: 16),
               const Text(
-                'Proyecto JSON, captura ZIP o imagen BIN · hasta 4 MiB. Se guarda una copia privada en este dispositivo. Desinstalar la app puede borrar tus copias.',
+                'Proyecto JSON G1W1 o captura ZIP G1 verificada (mapas 2, 3 o 4) · hasta 4 MiB. Se guarda una copia privada en este dispositivo. Desinstalar la app puede borrar tus copias.',
               ),
               Align(
                 alignment: AlignmentDirectional.centerStart,
                 child: TextButton(
                   onPressed: () => info(
                     'Primera copia',
-                    'Elige un archivo local. Si tienes los metadatos de M-Flasher, importa el par explícitamente. Conserva el original en otro soporte. Un bucle no sustituye la memoria completa.',
+                    'Elige un ZIP G1 local. Conserva el original en otro soporte. El proyecto JSON no sustituye la copia de memoria.',
                   ),
                   child: const Text('Primera copia'),
                 ),
@@ -465,122 +444,4 @@ class _CatalogState extends State<CatalogView> {
       },
     );
   }
-}
-
-class _PairDialog extends StatefulWidget {
-  final Library lib;
-  final Take? previous;
-  const _PairDialog(this.lib, this.previous);
-  @override
-  State<_PairDialog> createState() => _PairState();
-}
-
-class _PairState extends State<_PairDialog> {
-  final parts = <String, PlatformFile>{};
-  bool busy = false;
-  String? error;
-  Future<void> run(Future<void> Function() work) async {
-    if (busy) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
-    try {
-      await work();
-    } catch (e) {
-      if (mounted) error = _error(e);
-    } finally {
-      if (mounted) setState(() => busy = false);
-    }
-  }
-
-  Future<void> choose(String ext) async {
-    final result = await FilePicker.pickFiles();
-    if (result.isEmpty) return;
-    if (result.single.extension?.toLowerCase() != ext) {
-      throw ImportError('Elige un archivo .$ext.');
-    }
-    parts[ext] = result.single;
-  }
-
-  Future<void> confirm() async {
-    final bin = parts['bin']!, json = parts['json']!;
-    final file = await widget.lib.importFile(
-      bin.name,
-      bin.readAsByteStream(),
-      metadata: json.name,
-      sidecar: json.readAsByteStream(),
-      relocate: widget.previous,
-      confirm: (check) async {
-        if (!mounted) return false;
-        return await showDialog<bool>(
-              context: context,
-              builder: (c) => AlertDialog(
-                scrollable: true,
-                title: Text(
-                  check.error == null
-                      ? 'Confirmar asociación'
-                      : 'Par no válido',
-                ),
-                content: SelectableText(
-                  '${bin.name}\n${json.name}\n\n${check.description}',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.pop(c, false),
-                    child: const Text('Cambiar'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.pop(c, true),
-                    child: Text(
-                      check.error == null
-                          ? 'Confirmar'
-                          : 'Conservar sin validar',
-                    ),
-                  ),
-                ],
-              ),
-            ) ??
-            false;
-      },
-    );
-    if (mounted) Navigator.pop(context, file);
-  }
-
-  @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !busy,
-    child: AlertDialog(
-      scrollable: true,
-      title: Text(
-        widget.previous == null ? 'Par BIN + JSON' : 'Relocalizar par',
-      ),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          for (final ext in ['bin', 'json']) ...[
-            Text(ext == 'bin' ? 'Imagen BIN' : 'Metadatos JSON de M-Flasher'),
-            if (parts[ext] != null) Text(parts[ext]!.name),
-            TextButton(
-              onPressed: busy ? null : () => run(() => choose(ext)),
-              child: Text(parts[ext] == null ? 'Elegir' : 'Cambiar'),
-            ),
-          ],
-          if (error != null) Text(error!),
-          if (busy) const LinearProgressIndicator(),
-        ],
-      ),
-      actions: [
-        TextButton(
-          onPressed: busy ? null : () => Navigator.pop(context),
-          child: const Text('Cancelar'),
-        ),
-        FilledButton(
-          onPressed: busy || parts.length != 2 ? null : () => run(confirm),
-          child: const Text('Revisar'),
-        ),
-      ],
-    ),
-  );
 }

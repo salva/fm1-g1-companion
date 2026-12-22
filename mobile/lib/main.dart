@@ -34,7 +34,7 @@ Future<void> main() async {
                 padding: const EdgeInsets.all(24),
                 children: [
                   const Text(
-                    'No se pudo abrir la biblioteca. Comprueba el almacenamiento y la instalación de la ABI FM-1 v1.',
+                    'No se pudo abrir la biblioteca. Comprueba el almacenamiento y la instalación de la ABI G1 v1.',
                   ),
                   TextButton(
                     onPressed: () => showHelp(context, 'Inicio'),
@@ -60,7 +60,7 @@ class Companion extends StatefulWidget {
 class _CompanionState extends State<Companion> with WidgetsBindingObserver {
   Library get library => widget.library;
   late final session = Session(library.root);
-  final renderer = H1Render();
+  final renderer = G1Render();
   late final transport = Transport(
     () => renderer.prepare(library.root, song!.project),
     renderer.cancel,
@@ -358,7 +358,8 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
       ),
     );
     if (confirm != true) return;
-    await library.verifyTake(file);
+    final check = await library.checkImage(file);
+    if (check.error != null) throw ImportError(check.error!);
     guard(token);
     await deliver(file, Stage.backup, take(file));
   });
@@ -400,7 +401,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
       if (ext == 'wav') {
         setState(() {
           rendering = true;
-          message = 'Preparando WAV H1…';
+          message = 'Preparando WAV G1…';
         });
         file = await renderer.prepare(library.root, value.project);
         guard(token);
@@ -441,6 +442,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) => MaterialApp(
+    title: 'G1 Companion',
     debugShowCheckedModeBanner: false,
     theme: pocketTheme(),
     home: Builder(builder: window),
@@ -685,7 +687,7 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
     final title = library
         .take(file)
         .title
-        .replaceFirst(RegExp(r'\.(json|bin|zip)$', caseSensitive: false), '');
+        .replaceFirst(RegExp(r'\.(json|zip)$', caseSensitive: false), '');
     final tree = history;
     void submit(Data action, String label) => apply(value, action, label);
     final tag = 'Toma ${take(file)} · $revision';
@@ -816,9 +818,9 @@ class _CompanionState extends State<Companion> with WidgetsBindingObserver {
         Text('${value.info["attacks"] ?? "—"} ataques MIDI en el arreglo'),
         const Divider(height: 24),
         Text(switch (origin) {
-          'project' => 'Proyecto H1 validado',
-          'image_checked' => 'Imagen con integridad comprobada',
-          _ => 'Imagen sin referencia',
+          'project' => 'Proyecto G1 validado',
+          'image_checked' => 'Captura G1 verificada',
+          _ => 'Origen desconocido',
         }),
         ExpansionTile(
           key: PageStorageKey('origin:${file.path}:$tool'),

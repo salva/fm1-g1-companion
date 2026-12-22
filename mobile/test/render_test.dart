@@ -11,7 +11,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   const channel = MethodChannel('fm1/render');
   late Directory root, cache;
-  late H1Render renderer;
+  late G1Render renderer;
   late DateTime now;
   String key(int i) => i.toRadixString(16).padLeft(64, '0');
   File wav(int i) => File('${cache.path}/${key(i)}.wav');
@@ -33,7 +33,7 @@ void main() {
     root = Directory.systemTemp.createTempSync('render-test-');
     cache = Directory('${root.path}/render-v1')..createSync();
     now = DateTime.now();
-    renderer = H1Render.test(() => now);
+    renderer = G1Render.test(() => now);
     messenger.setMockMethodCallHandler(channel, render);
   });
   tearDown(() {
@@ -82,7 +82,7 @@ void main() {
   );
 
   test('LRU counts hits, removes pairs and preserves delivery pins and unrelated files', () async {
-    final owner = H1Render.test(() => now);
+    final owner = G1Render.test(() => now);
     addTearDown(owner.dispose);
     final delivery = await owner.prepare(root, Uint8List.fromList([0]));
     final attachment = File('${root.path}/cancion.wav')

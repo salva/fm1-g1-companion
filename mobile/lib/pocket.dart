@@ -479,7 +479,7 @@ class _TapeState extends State<Tape> {
               leading: Text(digits(l['capa'])),
               title: Text(name(l)),
               subtitle: Text(
-                '${l["notas"]} ataques · ${l["efectiva"] == false ? "Omitida por H1" : "Patrón activo"}',
+                '${l["notas"]} ataques · ${l["efectiva"] == false ? "Omitida por G1" : "Patrón activo"}',
               ),
               trailing: id == l['capa'] ? const Icon(Icons.check_circle) : null,
             ),

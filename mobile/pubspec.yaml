@@ -1,5 +1,5 @@
 name: fm1_mobile
-description: "Prototipo móvil offline FM-1"
+description: "G1 Companion · estudio offline"
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -41,6 +41,7 @@ dependencies:
   path_provider: ^2.1.7
 
 dev_dependencies:
+  archive: ^3.6.1
   flutter_test:
     sdk: flutter
 

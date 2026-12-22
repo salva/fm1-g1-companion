@@ -13,7 +13,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   tearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-  test('ZIP y BIN sólo salen por guardado privado; no se envían bytes ni se borran', () async {
+  test('Sólo ZIP sale por guardado privado; no se envían bytes ni se borran', () async {
     final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
@@ -30,6 +30,11 @@ void main() {
       }
       await deliverFile(file, share: false, privateBackup: false);
       expect(calls, isEmpty);
+      if (ext == 'bin') {
+        await deliverFile(file, share: false, privateBackup: true);
+        expect(calls, isEmpty);
+        continue;
+      }
       expect(
         await deliverFile(file, share: false, privateBackup: true),
         contains('Verificado'),

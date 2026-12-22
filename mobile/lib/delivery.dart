@@ -15,7 +15,7 @@ Future<String> deliverFile(
 }) async {
   final ext = file.uri.pathSegments.last.split('.').last.toLowerCase();
   if (privateBackup
-      ? share || !const {'zip', 'bin'}.contains(ext)
+      ? share || ext != 'zip'
       : !const {'mid', 'wav', 'json'}.contains(ext)) {
     return _private;
   }
@@ -127,18 +127,18 @@ class _DeliveryState extends State<_Delivery> {
         'cancion.mid · Arreglo completo\n'
             'Tipo 1 · 96 PPQ · ${song.info['tracks'] ?? '—'} pistas · '
             '${song.info['attacks'] ?? midi['attacks'] ?? '—'} ataques\n'
-            'Sin timbres ni FX H1. El arpegiador puede sonar distinto. '
+            'Sin timbres ni FX G1. El arpegiador puede sonar distinto. '
             'Redondeos: ${midi['rounded_events'] ?? '—'} · posibles colisiones. '
             'Se reutilizan canales tras 15 pistas musicales.',
       'wav' =>
         'cancion.wav · Arreglo completo\n'
-            'Motor H1 ${plan['engine'] ?? '—'} · Estéreo 44,1 kHz/24 bits\n'
-            'MASTER al máximo con el límite H1, sin emular altavoz ni añadir cola. '
+            'Motor G1 ${plan['engine'] ?? '—'} · Estéreo 44,1 kHz/24 bits\n'
+            'MASTER al máximo con el límite G1, sin emular altavoz ni añadir cola. '
             'No necesita salida de audio.\n'
             'PCM: $pcm bytes más cabecera · límite WAV: menos de 4 GiB.',
       'json' =>
         'proyecto.json · Para continuar en escritorio\n'
-            'Ambos patrones, ajustes H1 y arreglo de esta revisión. '
+            'Ambos patrones, ajustes G1 y arreglo de esta revisión. '
             'Sin firmware, calibración ni imagen. Máximo 4 MiB.',
       _ => 'No hay formatos disponibles para esta revisión.',
     };

@@ -6,19 +6,19 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fm1_mobile/abi.dart';
 
-import 'abi_test.dart' show image;
+import '../test_driver/capture.dart';
 
 void main() {
   final abi = Abi(
-    library: DynamicLibrary.open('../target/release/libfm1_h1.so'),
+    library: DynamicLibrary.open('../target/release/libg1_core.so'),
   );
   late Directory dir;
   late Song original;
   setUp(() async {
     dir = await Directory.systemTemp.createTemp();
     addTearDown(() => dir.delete(recursive: true));
-    final bin = await File('${dir.path}/base.bin').writeAsBytes(image());
-    original = await abi.load(bin.path);
+    final zip = await File('${dir.path}/base.zip').writeAsBytes(capture());
+    original = await abi.load(zip.path);
   });
 
   test('editar ambos patrones, arreglo y mezcla; reabrir por FFI', () async {
@@ -98,9 +98,9 @@ void main() {
       final file = File('${dir.path}/foreign.json');
       for (final path in [
         ['private'],
-        ['h1', 'owner'],
-        ['source', 'state', 'private'],
-        ['source', 'record', 'secuencia'],
+        ['g1', 'owner'],
+        ['source', 'private'],
+        ['source', 'key'],
         ['source', 'sha256'],
       ]) {
         final doc = jsonDecode(utf8.decode(original.project));

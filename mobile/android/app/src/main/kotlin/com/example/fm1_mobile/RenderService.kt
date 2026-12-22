@@ -72,7 +72,7 @@ class RenderService : Service() {
                     terminate()
                 }
             }
-        }, "H1-WAV", 4L shl 20).start()
+        }, "G1-WAV", 4L shl 20).start()
     }
 
     private fun terminate() = Process.killProcess(Process.myPid())

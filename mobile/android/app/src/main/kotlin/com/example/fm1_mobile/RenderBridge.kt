@@ -30,7 +30,7 @@ class RenderBridge(activity: Activity, messenger: BinaryMessenger) {
             val id = call.arguments as? String
             when (call.method) {
                 "prepare" -> when {
-                    busy -> result.error("busy", "H1 ocupado", null)
+                    busy -> result.error("busy", "G1 ocupado", null)
                     id == null -> result.error("request", "Petición inválida", null)
                     else -> {
                         busy = true
@@ -127,7 +127,7 @@ class RenderBridge(activity: Activity, messenger: BinaryMessenger) {
             busy = false
             if (!disposed) when {
                 cancelled -> result.error("cancelled", "Preparación cancelada", null)
-                output == null -> result.error("render", "No se pudo preparar el WAV H1", null)
+                output == null -> result.error("render", "No se pudo preparar el WAV G1", null)
                 else -> result.success(output)
             }
         }

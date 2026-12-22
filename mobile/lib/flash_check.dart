@@ -11,18 +11,22 @@ class FlashCheck {
   final Map<String, dynamic> report;
   final DateTime at;
   FlashCheck(this.report) : at = DateTime.now();
-  String? get error => report['error'];
-  String? get digest => report['sha256'];
+  String? get error =>
+      report['error'] ??
+      (report['checked'] == true &&
+              report['source'] == 'G1 USB-MIDI' &&
+              report['firmware'] == 'G1' &&
+              const {2, 3, 4}.contains(report['map']) &&
+              report['size'] == 1048576 &&
+              report['sha256'] is String
+          ? null
+          : 'Se requiere una captura ZIP G1 verificada (mapa 2, 3 o 4).');
+  String? get digest => error == null ? report['sha256'] : null;
   String get description =>
       error ??
       [
         '${report['model'] ?? 'Modelo no declarado'} · ${report['size']} bytes',
-        if (report['external'] == true)
-          'M-Flasher · SHA-256 coincide'
-        else if (report['checked'] == true)
-          'Manifiesto comprobado · ${report['source'] ?? 'Origen no declarado'}'
-        else
-          'Imagen sin referencia',
+        'Manifiesto G1 USB-MIDI comprobado · mapa ${report['map']}',
         'SHA-256 de imagen: $digest',
         'Verificación: $at',
         'Compatibilidad musical: requiere abrir la toma.',
@@ -31,7 +35,7 @@ class FlashCheck {
 
 Future<FlashCheck> inspectFlash(String path) => Isolate.run(() {
   final bundled = File(
-    '${File(Platform.resolvedExecutable).parent.path}/lib/libfm1_h1.so',
+    '${File(Platform.resolvedExecutable).parent.path}/lib/libg1_core.so',
   );
   final lib = Platform.isIOS
       ? DynamicLibrary.process()
@@ -39,8 +43,8 @@ Future<FlashCheck> inspectFlash(String path) => Isolate.run(() {
           Platform.isLinux
               ? (bundled.existsSync()
                     ? bundled.path
-                    : '../target/release/libfm1_h1.so')
-              : 'libfm1_h1.so',
+                    : '../target/release/libg1_core.so')
+              : 'libg1_core.so',
         );
   final inspect = lib
       .lookupFunction<

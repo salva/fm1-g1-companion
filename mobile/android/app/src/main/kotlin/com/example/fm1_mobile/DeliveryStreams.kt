@@ -13,13 +13,12 @@ internal enum class DeliveryFormat(val filename: String, val mime: String) {
     MIDI("cancion.mid", "audio/midi"),
     WAV("cancion.wav", "audio/wav"),
     PROJECT("proyecto.json", "application/json"),
-    BACKUP("copia-privada.zip", "application/zip"),
-    IMAGE("copia-privada.bin", "application/octet-stream");
+    BACKUP("copia-privada.zip", "application/zip");
 
     companion object {
         fun select(file: File, backup: Boolean, share: Boolean): DeliveryFormat {
             val format = entries.single { it.filename.substringAfterLast('.') == file.extension.lowercase() }
-            require((format == BACKUP || format == IMAGE) == backup && !(backup && share))
+            require((format == BACKUP) == backup && !(backup && share))
             return format
         }
     }

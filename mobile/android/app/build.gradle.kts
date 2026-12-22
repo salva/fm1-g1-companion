@@ -16,7 +16,7 @@ android {
 
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.fm1_mobile"
+        applicationId = "com.example.g1_companion"
         // Keep the synthetic stress runner away from real takes and grants.
         if (providers.gradleProperty("fm1Stress").orNull == "true") {
             applicationIdSuffix = ".stress"

@@ -2,7 +2,7 @@
     <application
         android:allowBackup="false"
         android:dataExtractionRules="@xml/exclude_fm1"
-        android:label="FM-1 Companion"
+        android:label="G1 Companion"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <service android:name=".RenderService" android:exported="false" android:process=":render" />

@@ -32,14 +32,7 @@ Uint8List _read(File file, [int limit = _limit]) {
 }
 
 // Synchronous counterpart of Library.fingerprint inside the writer lock.
-String _fingerprint(File take) {
-  final first = _hash(_read(take));
-  if (!take.path.endsWith('.bin')) return first;
-  final metadata = File('${take.path.substring(0, take.path.length - 4)}.json');
-  if (_type(metadata.path) == FileSystemEntityType.notFound) return first;
-  final second = _hash(_read(metadata, 65536));
-  return _hash(utf8.encode('BIN+JSON:$first:$second'));
-}
+String _fingerprint(File take) => _hash(_read(take));
 
 void _write(File file, Uint8List bytes) {
   _check(bytes.length <= _limit);

@@ -8,45 +8,7 @@ import 'package:flutter/widgets.dart';
 import 'package:fm1_mobile/library.dart';
 import 'package:fm1_mobile/render.dart';
 
-// Same synthetic 96-tick C4 as abi_test.dart, with selectable tempo.
-Uint8List image(int bpm) {
-  final b = Uint8List(1 << 20)..fillRange(0, 1 << 20, 255);
-  void word(int at, int n) =>
-      ByteData.sublistView(b).setUint32(at, n, Endian.little);
-  int crc(int at, int length) {
-    var sum = 0xffffffff;
-    for (final x in b.getRange(at, at + length)) {
-      sum ^= x;
-      for (var i = 0; i < 8; i++) {
-        sum = (sum >> 1) ^ ((sum & 1) == 1 ? 0xedb88320 : 0);
-      }
-    }
-    return sum ^ 0xffffffff;
-  }
-
-  const state = 0xfc000, ring = 0xc8000, body = ring + 256, len = 28 + 2352;
-  b.fillRange(state, state + 4096, 0);
-  b.setAll(state, 'X0X0'.codeUnits);
-  word(state + 8, 1);
-  word(state + 12, 3344);
-  b.setAll(state + 256, 'H1H1\x09'.codeUnits);
-  b[state + 268] = bpm;
-  word(state + 16, crc(state + 256, 3344));
-  word(state + 28, crc(state, 28));
-  b.setAll(ring, 'H1LR'.codeUnits);
-  word(ring + 4, 1);
-  word(ring + 8, len);
-  b.fillRange(body, body + len, 0);
-  b.setAll(body, 'H1LP'.codeUnits);
-  b.setAll(body + 4, [2, 0, 2, 0, 96, 0, 0, 0]);
-  b.setAll(body + 12, [0, 0, 60, 1, 1, 1, 99, 0]);
-  b.setAll(body + 20, [48, 0, 60, 0, 1, 1, 0, 0]);
-  b.setAll(body + 28, 'H1SG'.codeUnits);
-  b[body + 28 + 10] = 1;
-  b[body + 28 + 2060] = 1;
-  word(ring + 12, crc(body, len));
-  return b;
-}
+import 'capture.dart';
 
 String pcmHash(Uint8List wav) {
   // Hound can emit an extended fmt chunk for 24-bit stereo.
@@ -75,16 +37,16 @@ Future<void> main() async {
     final library = await Library.open();
     final root = library.root;
     final cache = Directory('${root.path}/render-v1');
-    // H1Render trims its own cache. Require a dedicated, clean install.
+    // G1Render trims its own cache. Require a dedicated, clean install.
     if (await FileSystemEntity.isLink(cache.path) ||
         (await cache.exists() && !await cache.list().isEmpty)) {
       throw StateError('Use a fresh stress app: existing render cache');
     }
     final tmp = await Directory.systemTemp.createTemp('fm1-stress-');
-    final bin = File('${tmp.path}/test.bin');
+    final zip = File('${tmp.path}/test.zip');
     Future<Uint8List> project(int bpm) async {
-      await bin.writeAsBytes(image(bpm));
-      return (await library.abi.load(bin.path)).project;
+      await zip.writeAsBytes(capture(bpm: bpm));
+      return (await library.abi.load(zip.path)).project;
     }
 
     final Uint8List a, b;
@@ -92,13 +54,13 @@ Future<void> main() async {
       a = await project(120);
       b = await project(160);
     } finally {
-      if (await bin.exists()) await bin.delete();
+      if (await zip.exists()) await zip.delete();
       await tmp.delete();
     }
 
     String? hashA, hashB;
     for (cycle = 1; cycle <= 100; cycle++) {
-      final renderer = H1Render();
+      final renderer = G1Render();
       Future<File> prepare(String label, Uint8List bytes) {
         phase = label;
         revision++;

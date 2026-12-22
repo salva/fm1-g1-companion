@@ -7,6 +7,26 @@ import 'package:fm1_mobile/device_link.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('Lectura sólo para G1 USB v1 de mapas 2 a 4', () {
+    final info = {
+      'firmware': 'G1',
+      'flash_read': true,
+      'protocol': 1,
+      'size': 1048576,
+      'page_size': 256,
+    };
+    for (final map in [1, 2, 3, 4, 5]) {
+      expect(supportsG1Capture({...info, 'map': map}), map >= 2 && map <= 4);
+    }
+    expect(
+      supportsG1Capture({...info, 'map': 2, 'firmware': 'other'}),
+      isFalse,
+    );
+    expect(
+      supportsG1Capture({...info, 'map': 2, 'flash_read': false}),
+      isFalse,
+    );
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   final calls = <String>[];
   final messenger =

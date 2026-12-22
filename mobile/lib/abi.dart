@@ -33,10 +33,10 @@ class AbiError implements Exception {
     -1 => 'Entrada no válida. Comprueba el tamaño (máximo 4 MiB).',
     -2 => 'Hay otra operación en curso.',
     -4 => 'Archivo ilegible o integridad incorrecta.',
-    -5 => 'Proyecto o perfil H1 incompatible.',
+    -5 => 'Proyecto o perfil G1W1 incompatible.',
     -6 => 'No se pudo preparar la exportación.',
     -9 => message ?? 'No se pudo aplicar el cambio.',
-    _ => 'Error de la biblioteca FM-1 ($code).',
+    _ => 'Error de la biblioteca G1 ($code).',
   };
 }
 
@@ -49,14 +49,14 @@ class Abi {
               ? DynamicLibrary.process()
               : DynamicLibrary.open(
                   Platform.isLinux
-                      ? '${File(Platform.resolvedExecutable).parent.path}/lib/libfm1_h1.so'
-                      : 'libfm1_h1.so',
+                      ? '${File(Platform.resolvedExecutable).parent.path}/lib/libg1_core.so'
+                      : 'libg1_core.so',
                 )) {
     if (_lib.lookupFunction<Uint32 Function(), int Function()>(
           'fm1_abi_version',
         )() !=
         1) {
-      throw StateError('ABI FM-1 incompatible');
+      throw StateError('ABI G1 incompatible');
     }
   }
   late final _open = _lib
@@ -97,6 +97,7 @@ class Abi {
   });
 
   Future<Song> load(String path) async {
+    if (!path.endsWith('.json') && !path.endsWith('.zip')) throw AbiError(-4);
     final id = using((arena) {
       final name = path.toNativeUtf8(allocator: arena);
       return _open(name.cast(), name.length);

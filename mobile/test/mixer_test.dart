@@ -291,7 +291,7 @@ void main() {
   const demo = String.fromEnvironment('BRUMA');
   if (demo.isNotEmpty) {
     testWidgets('Bruma · editor-info Rust', (t) async {
-      final result = Process.runSync('../target/release/fm1-h1', [
+      final result = Process.runSync('../target/release/g1-core', [
         'editor-info',
         demo,
       ]);

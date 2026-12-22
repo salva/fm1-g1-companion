@@ -51,7 +51,7 @@ fun main() {
             check(runCatching { DeliveryFormat.select(File("a.bin"), backup, true) }.isFailure)
         }
         check(DeliveryFormat.select(File("a.zip"), true, false) == DeliveryFormat.BACKUP)
-        check(DeliveryFormat.select(File("a.bin"), true, false) == DeliveryFormat.IMAGE)
+        check(runCatching { DeliveryFormat.select(File("a.bin"), true, false) }.isFailure)
         check(runCatching { DeliveryFormat.select(File("a.bin"), false, false) }.isFailure)
         check(DeliveryFormat.select(source, false, true) == DeliveryFormat.WAV)
         check(emptyDocument(0, 1))

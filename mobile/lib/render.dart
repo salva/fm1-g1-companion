@@ -22,10 +22,10 @@ class _Attempt {
 /// for both playback and delivery. Keep the returned file in place. Call
 /// `cancel()` on suspension or revision change and `dispose()` at teardown.
 /// A new preparation after cancellation waits for the old worker to die.
-class H1Render {
+class G1Render {
   static const _channel = MethodChannel('fm1/render');
   static Future<void> _tail = Future.value();
-  static final _pins = <H1Render, String>{};
+  static final _pins = <G1Render, String>{};
   static final _wav = RegExp(r'^[0-9a-f]{64}\.wav$');
   static final _stamp = RegExp(r'^[0-9a-f]{64}\.sha256$');
   static final _temporary = RegExp(r'^request-[a-zA-Z0-9]{6}$');
@@ -34,17 +34,17 @@ class H1Render {
   bool _disposed = false;
   _Attempt? _pending;
 
-  H1Render() : _supported = Platform.isAndroid, _now = DateTime.now;
+  G1Render() : _supported = Platform.isAndroid, _now = DateTime.now;
 
   @visibleForTesting
-  H1Render.test(this._now) : _supported = true;
+  G1Render.test(this._now) : _supported = true;
 
   /// [root] is Library.root (Android filesDir/fm1).
   Future<File> prepare(Directory root, Uint8List project) async {
-    if (!_supported) throw UnsupportedError('H1 requiere Android');
-    if (_disposed || _pending != null) throw StateError('H1 no disponible');
+    if (!_supported) throw UnsupportedError('G1 requiere Android');
+    if (_disposed || _pending != null) throw StateError('G1 no disponible');
     if (project.isEmpty || project.length > 4 * 1024 * 1024) {
-      throw const FormatException('Proyecto H1 inválido');
+      throw const FormatException('Proyecto G1 inválido');
     }
     final attempt = _pending = _Attempt();
     final previous = _tail;
@@ -58,7 +58,7 @@ class H1Render {
       final cache = Directory('${root.path}/render-v1');
       await cache.create();
       if (await FileSystemEntity.isLink(cache.path)) {
-        throw const FileSystemException('Caché H1 inválida');
+        throw const FileSystemException('Caché G1 inválida');
       }
       await _trim(cache);
       attempt.check();
@@ -72,7 +72,7 @@ class H1Render {
         final name = await _channel.invokeMethod<String>('prepare', id);
         attempt.check();
         if (name == null || !_wav.hasMatch(name)) {
-          throw const FormatException('Resultado H1 inválido');
+          throw const FormatException('Resultado G1 inválido');
         }
         output = File('${cache.path}/$name');
       } finally {
@@ -132,7 +132,7 @@ class H1Render {
     }
     if (current != null) {
       if (!files.containsKey(current) || !stamps.containsKey(current)) {
-        throw const FileSystemException('WAV H1 incompleto');
+        throw const FileSystemException('WAV G1 incompleto');
       }
       await stamps[current]!.setLastModified(_now());
     }
