@@ -766,6 +766,9 @@ def verify(before, raw, after):
             'unexpected flash map, boot or factory contents')
     require(new[0x4000:first*4096] == expected[0x4000:first*4096], 'firmware readback mismatch')
     if is_catalogue(app):
+        # The migration table belongs to the transport. The completed offline
+        # loader leaves all five staging sectors erased, including its receipt.
+        require(new[0xe0000:0xe5000] == ERASED*5, 'uncleared C4 staging or receipt')
         mapped = gfx_profile(app, gfx_tail(app))
         require(c4.read(new, first, mapped) == c4.read(expected, first, mapped),
                 'restored catalogue or files differ')

@@ -83,6 +83,37 @@ class Node:
     data: bytes | None = None
 
 
+def check_project(data, slot):
+    """Validate G1W1 before publishing a work ROOT or a loadable numbered slot."""
+    error = f'invalid G1 project {slot}'
+    require(len(data) >= 12 and data[:4] == b'G1W1', error)
+    state, length = struct.unpack_from('<II', data, 4)
+    require(state in (3344, 3348) and 12+state+length == len(data) and
+            data[12:17] == b'H1H1\x09' and 40 <= data[24] <= 240 and data[25] <= 100,
+            error+' state')
+    # work_load skips the optional four-byte sound identity before h1_loop_load.
+    loop = data[12+state:]
+    require(12 <= length <= 16396+2352 and loop[:4] == b'H1LP' and loop[4] in (1, 2),
+            error+' loop')
+    count, ticks = struct.unpack_from('<HH', loop, 6)
+    split = 12+8*count
+    require(count <= 2048 and 24 <= ticks <= 61440 and split <= length, error+' loop bounds')
+    # Refuse events the firmware would silently discard or mask on load.
+    for tick, note, layer, velocity in struct.iter_unpack('<HB2xBBx', loop[12:split]):
+        require(tick < ticks and note < 128 and layer <= 16 and velocity < 128, error+' event')
+    song = loop[split:]
+    # h1_loop_load also recognizes loop-only and pre-arrangement records.
+    if not song:
+        return
+    require(len(song) in (2316, 2352) and song[:4] == b'H1SG' and song[4] <= 1 and
+            song[5] <= 7 and song[6] < 5 and song[8] <= 2 and song[10] <= 1, error+' song')
+    if len(song) == 2352:
+        require(song[2316] <= 1 and song[2316] <= song[2317] <= 16, error+' arrangement')
+    for i, note in enumerate(song[12:524]):
+        require(not note or (note <= 128 and song[1036+i] <= 127 and song[1548+i] <= 16),
+                error+' step')
+
+
 class Tree(dict):
     def files(self):
         return {r.name: r.data for r in self.values() if r.data is not None}
@@ -121,15 +152,13 @@ class Tree(dict):
                         'invalid mapped file')
             else:
                 journal += 1
-                require(r.data is None or len(r.data) <= 24576, 'oversized journal file')
+                require(r.data is None or 0 < len(r.data) <= 24576,
+                        'empty or oversized journal file')
                 if r.backing in ROLES:
                     slot = ROLES[r.backing]
                     require(r.flags == (0 if slot == 33 else ZIP), 'invalid role flags')
                     if slot <= 32 and r.data is not None:
-                        d = r.data
-                        require(len(d) >= 12 and d[:4] == b'G1W1' and u.word(d, 4) in (3344, 3348)
-                                and 12+u.word(d, 4)+u.word(d, 8) == len(d),
-                                f'invalid G1 project {slot}')
+                        check_project(r.data, slot)
                 else:
                     require(r.data is not None, 'absent non-role binding')
         roles = self.roles()

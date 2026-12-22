@@ -16,6 +16,16 @@ import catalogue
 import test_updates as legacy
 
 
+def project(size=3344, events=1, tempo=110):
+    state = bytearray(size)
+    state[:5] = b'H1H1\x09'
+    state[12] = tempo
+    loop = struct.pack('<4sBxHH2x', b'H1LP', 2, events, 480)
+    loop += struct.pack('<H6B', 0, 60, 1, 1, 1, 100, 0)*events
+    loop += b'H1SG'+bytes(2348)
+    return struct.pack('<4sII', b'G1W1', size, len(loop))+state+loop
+
+
 class Catalogue(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -24,6 +34,7 @@ class Catalogue(unittest.TestCase):
         cls.tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
         kernel = legacy.Kernel
         stack.enter_context(patch.object(kernel, 'tmp', cls.tmp, create=True))
+        stack.enter_context(patch.object(kernel, 'work', project()))
         stack.enter_context(patch.object(u, 'LOADER_SHA256', u.sha256(kernel.loader).hexdigest()))
         volume = legacy.migration_pair()[1]
         cls.files = u.gfx_files(volume)
@@ -93,10 +104,9 @@ class Catalogue(unittest.TestCase):
 
     def test_project_alignment_and_sharing(self):
         tree = c4.Tree(self.tree)
-        tail = bytes(range(251))*40
         for slot, length in [(0, 3348), (21, 3344)]:
             row = tree.roles()[slot]
-            data = struct.pack('<4sII', b'G1W1', length, len(tail))+bytes([slot])*length+tail
+            data = project(length, 1100, 94 if slot else 110)
             tree[tree.find(row.name)] = c4.replace(row, data=data)
         roots = {struct.unpack_from('<Q', p, 40)[0] & c4.MASK: p
                  for p in c4.pages(tree, self.seed, 0) if p[:5] == b'G1PG\2'}
@@ -104,6 +114,31 @@ class Catalogue(unittest.TestCase):
         self.assertEqual([struct.unpack_from('<H', r, 96)[0] for r in (work, saved)], [1640, 1636])
         self.assertNotEqual(work[88:121], saved[88:121])
         self.assertEqual(work[121:88+work[32]*11], saved[121:88+saved[32]*11])
+
+    def test_project_payload_checks_apply_to_renamed_roles(self):
+        source = self.tmp/'invalid-project'
+        for slot, size in [(0, 3348), (1, 3344), (32, 3348)]:
+            row = self.tree.roles()[slot]
+            tree = c4.edit(self.tree, [dict(op='rename', name=row.name, to='take')])
+            loop = 12+size
+            for at, value in [(12, bytes(size)), (12, b'BAD!'), (16, b'\x08'), (loop, b'BAD!'),
+                              (loop+4, b'\x03'), (loop+6, b'\x02'), (loop+8, b'\x17\0'),
+                              (loop+12, b'\xe0\x01'), (loop+20, b'BAD!')]:
+                damaged = bytearray(project(size))
+                damaged[at:at+len(value)] = value
+                source.write_bytes(damaged)
+                op = 'create' if slot else 'replace'
+                with self.subTest(slot=slot, at=at), self.assertRaisesRegex(ValueError, f'project {slot}'):
+                    c4.edit(tree, [dict(op=op, name='take', source=source)])
+        with self.assertRaisesRegex(ValueError, 'project 21'):
+            u.prepare(self.before, self.target, projects={21: bytes(12+3344)})
+
+    def test_empty_journal_rejected(self):
+        path = self.tmp/'empty'
+        path.write_bytes(b'')
+        for op, name in [('create', 'note'), ('replace', 'startup.fs'), ('create', 'settings.cf')]:
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'empty'):
+                c4.edit(self.tree, [dict(op=op, name=name, source=path)])
 
     def test_role_recreation_and_full_sparse_journal(self):
         song = self.tmp/'song'
@@ -153,6 +188,11 @@ class Catalogue(unittest.TestCase):
         flash = (job/'emulated.bin').read_bytes()
         after = legacy.Kernel.snapshot(flash, 'simulated')
         u.verify(self.before, raw, after)
+        for offset in (0xe0000, 0xe3fff, 0xe4e00, 0xe4fff):
+            stale = bytearray(flash)
+            stale[offset] = 0
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, 'staging'):
+                u.verify(self.before, raw, legacy.Kernel.snapshot(stale, 'stale'))
         tree = c4.read(flash)
         files = self.tree.files()
         files['other.bc'] = files.pop('policy.bc')
