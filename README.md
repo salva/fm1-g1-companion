@@ -29,6 +29,46 @@ proyectos y `startup.fs`, salvo edición explícita de este último. Los trabajo
 de simulación usan la cabecera `G1Q4`: `verify` admite la lectura simulada
 y `update` y `resume` rechazan la instalación. No se admite volver a G1I4.
 
+### Catálogo editable G1C4 (solo simulación)
+
+`plan` y `edit` trabajan sobre una copia G1I4, G1K4 o G1C4 compatible.
+El catálogo contiene las carpetas y los nombres visibles. Mover un archivo
+no cambia su nombre; los nombres son únicos en todo el volumen y distinguen
+mayúsculas. MTP sigue siendo de solo lectura.
+
+```sh
+./g1-companion plan c4.g1update before.zip trabajo-c4
+./g1-companion edit c4.g1update before.zip cambios.json trabajo-editado
+```
+
+Ejemplo de `cambios.json` (rutas de origen relativas al JSON):
+
+```json
+[
+  {"op":"mkdir","name":"Notas"},
+  {"op":"create","name":"sesion.tx","source":"sesion.txt","parent":"Notas"},
+  {"op":"rename","name":"Notas","to":"Ideas"},
+  {"op":"move","name":"sesion.tx","parent":null},
+  {"op":"delete","name":"Ideas"}
+]
+```
+
+Usa `parent: null` para la raíz. Vacía una carpeta antes de borrarla.
+Si renombras una dependencia, cambia también sus referencias en la misma
+operación. El trabajo se crea después de validar el conjunto.
+
+Para la variante experimental **Control**, añade `"projects.bc" control`
+antes de `engine` en una copia de tu `startup.fs` y pasa ambos archivos:
+
+```sh
+./g1-companion plan control.g1update before.zip trabajo-control \
+  --startup mi-arranque.fs --control-source ../g1/core/forth/projects.fs
+```
+
+Companion compila el fuente Forth y verifica el programa que va a guardar.
+Las siguientes migraciones Control lo conservan salvo sustitución explícita.
+Los trabajos G1C4 llevan la cabecera de simulación `G1Q4`.
+
 ## Compilar el Companion
 
 Necesitas Rust/Cargo, Python 3, un compilador C, ALSA de desarrollo y
