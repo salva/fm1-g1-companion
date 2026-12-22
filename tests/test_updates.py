@@ -109,6 +109,97 @@ class Extents(unittest.TestCase):
                 updates.check_namespace({(1 << 60) | sounds.packed_name(name)}, names)
 
 
+class Startup(unittest.TestCase):
+    source = updates.G1/'core/forth/startup.fs'
+
+    def test_parser_and_bindings(self):
+        src = self.source.read_bytes()
+        def swap(a, b):
+            return src.replace(a, b'@').replace(b, a).replace(b'@', b)
+        updates.check_startup(swap(b'cozy.pr', b'moon.pr'))
+        for bad in (src+b' invalid', src.ljust(1640), swap(b'cozy.bc', b'orbit.bc'),
+                    src.replace(b'cozy.bc', b'moon.bc'), src.replace(b'cozy.pr', b'moon.pr'),
+                    swap(b'mixed.sm', b'drums.sm')):
+            with self.assertRaises(ValueError):
+                updates.check_startup(bad)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(updates, 'G1', Path(tmp)):
+            with self.assertRaisesRegex(ValueError, 'missing'):
+                updates.check_startup(src)
+
+    def test_shared_chunk_and_name_budget(self):
+        pages = list(updates.resource_pages(updates.STARTUP, bytes(2000), 50))
+        shared = bytearray(pages[-1])
+        struct.pack_into('<Q', shared, 40, sounds.packed_name('other.fs') | (1 << 60))
+        shared[32] = 1
+        other = updates.seal(shared)
+        self.assertEqual(updates.without_startup(pages+[other]), [pages[0], other])
+        with patch.object(sounds, 'read_records', return_value=b''):
+            with self.assertRaisesRegex(ValueError, '29 dynamic names'):
+                updates.compact(b'', 0x6d, 0x6d, dict.fromkeys(range(35, 64)),
+                                original=b'', named=True, startup=b'x')
+
+    def test_conversion_repair_preservation_and_extraction(self):
+        tree = gfx_app(migration_pair()[1])
+        init = tree.copy()
+        init[0x120:0x128] = b'G1INIT01'
+        image = bytearray(b'\xff'*1048576)
+        work = struct.pack('<4sII', b'G1W1', 3344, 0)+bytes(3344)
+        with patch.object(updates.subprocess, 'check_output', return_value=work):
+            sectors = updates.compact(None, None, 0x6d, {}, original=image, fresh=True, named=True)
+        for s, sector in sectors.items():
+            image[s*4096:(s+1)*4096] = sector
+        loader = bytes(128)
+        raw = updates.pkg.ufw(image[:updates.pkg.FLASH_SIZE], loader, 'FM-1_471000200')
+
+        def envelope(tag):
+            return Mock(read_bytes=Mock(return_value=tag+updates.sha256(tag+raw).digest()+raw))
+
+        with (tempfile.TemporaryDirectory() as tmp,
+              patch.object(updates, 'LOADER_SHA256', updates.sha256(loader).hexdigest()),
+              patch.object(updates, 'layout') as layout,
+              patch.object(updates, 'snapshot_data') as snapshot):
+            def migrate(old, app, source=None, tag=b'G1I4'):
+                snapshot.return_value = old, {'map': 4}
+                layout.side_effect = [(0x6d, init if tag == b'G1I4' else tree), (0x6d, app)]
+                package = updates.prepare(None, envelope(tag), startup=source)
+                return package[1044:1044+1048576]
+
+            for tag, app in ((b'G1D4', init), (b'G1I4', tree)):
+                layout.return_value = 0x6d, app
+                with self.assertRaisesRegex(ValueError, 'marker'):
+                    updates.template(envelope(tag))
+            with self.assertRaisesRegex(ValueError, 'conversion requires'):
+                migrate(image, tree)
+            with self.assertRaisesRegex(ValueError, 'missing startup'):
+                migrate(image, init)
+            installed = migrate(image, tree, self.source)
+            self.assertEqual(sounds.projects(installed, 0x6d),
+                             {0: work, updates.STARTUP: self.source.read_bytes()})
+            with self.assertRaisesRegex(ValueError, 'collision'):
+                migrate(installed, tree, self.source)
+            with self.assertRaisesRegex(ValueError, 'downgrade'):
+                migrate(installed, init, tag=b'G1D4')
+            self.assertEqual(migrate(image, init, self.source), installed)
+            saved = migrate(installed, init)
+            output = Path(tmp)/'startup.fs'
+            snapshot.return_value = saved, {'map': 4}
+            layout.side_effect = None
+            layout.return_value = 0x6d, init
+            updates.run(Mock(command='startup', backup=None, output=output))
+            self.assertEqual(output.read_bytes(), self.source.read_bytes())
+            output.write_bytes(output.read_bytes()+b'\n')
+            replaced = migrate(saved, init, output)
+            self.assertEqual(sounds.projects(replaced, 0x6d),
+                             {0: work, updates.STARTUP: output.read_bytes()})
+            def root(flash):
+                return next(flash[i:i+256] for i in range(0x6d000, 0xe0000, 256)
+                            if updates.startup_root(flash[i:i+256]))
+            self.assertEqual(root(installed), root(saved))
+            self.assertGreater(int.from_bytes(root(replaced)[8:16], 'little'),
+                               int.from_bytes(root(saved)[8:16], 'little'))
+            self.assertNotIn(root(saved), replaced)
+
+
 class Migration(unittest.TestCase):
     def test_drawer_template_and_flat_upgrade(self):
         flat = gfx_app(migration_pair(drawers=False)[1])

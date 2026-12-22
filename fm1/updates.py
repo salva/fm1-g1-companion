@@ -29,6 +29,8 @@ RECOVERY = '/system/recovery.bin'
 # Only this reviewed RAM loader understands the migration receipt and map 4.
 LOADER_SHA256 = 'f5ff86050faead5a90b9725da3fabe262df60ae37fe303db843d65432bf3c3f5'
 NAME_MASK = (1 << 60) - 1
+INIT_MARKER = b'G1INIT01'
+STARTUP = (1 << 60) | sounds.packed_name('startup.fs')
 GFX_ENTRY = struct.Struct('<QIIII')
 OWNERS = (*sounds.ENGINES, 'moon')
 BANKS = {'mixed.sm': 83276, 'drums.sm': 25696}
@@ -245,6 +247,32 @@ def gfx_tail(app):
     return None
 
 
+def gfx_profile(app, volume):
+    files = gfx_files(volume)
+    pos = 0x120+word(app, 40)-len(volume)
+    files.startup = pos >= 0x128 and app[pos-8:pos] == INIT_MARKER
+    require(not files.startup or files.drawers, 'startup marker requires GFX1 drawers')
+    return files
+
+
+def check_startup(source):
+    """Run the firmware parser, then check bindings against the admitted GFX1 profile."""
+    require(0 < len(source) < 1640, 'invalid startup.fs size')
+    checker = G1/'tools/check_startup.c'
+    require(checker.is_file(), 'missing G1 tools/check_startup.c')
+    with tempfile.TemporaryDirectory(dir=os.getenv('G1_TEMP')) as temp:
+        exe = Path(temp)/'check_startup'
+        subprocess.run(['cc', '-O2', checker, '-o', exe], check=True)
+        result = subprocess.run([exe], input=source, stdout=subprocess.PIPE)
+    require(result.returncode == 0 and len(result.stdout) == 38*8, 'invalid startup.fs')
+    names = struct.unpack('<38Q', result.stdout)
+    # gfx1.configure: SYS2 panel order followed by the stock engine table.
+    programs = ('transprt', 'buttons', 'policy', *sounds.ENGINES)
+    require(names[:19] == tuple(sounds.packed_name(n+'.bc') for n in programs) and
+            set(names[19:36]) == {sounds.packed_name(n+'.pr') for n in OWNERS} and
+            names[36:] == tuple(map(sounds.packed_name, BANKS)), 'invalid startup.fs bindings')
+
+
 def legacy_asset(data, size):
     """Decode bounded SND2 LSB-first 12:4 LZSS, including overlapping matches."""
     out = bytearray()
@@ -319,7 +347,7 @@ def check_namespace(files, immutable):
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4')
+    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4', b'G1I4')
     require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
             sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
@@ -330,12 +358,13 @@ def template(path):
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
     gfx = gfx_tail(app)
-    if data[:4] in (b'G1X4', b'G1D4'):
+    if data[:4] in (b'G1X4', b'G1D4', b'G1I4'):
         require(gfx, 'missing or misplaced GFX1 volume')
-        files = gfx_files(gfx)
-        require(files.drawers == (data[:4] == b'G1D4'), 'GFX1 drawer layout mismatch')
+        files = gfx_profile(app, gfx)
+        require(files.drawers == (data[:4] != b'G1X4'), 'GFX1 drawer layout mismatch')
+        require(files.startup == (data[:4] == b'G1I4'), 'GFX1 startup marker mismatch')
         return flash, loader, product, first, files, named
-    require(gfx is None, 'GFX1 requires G1X4 or G1D4')
+    require(gfx is None, 'GFX1 requires G1X4, G1D4 or G1I4')
     pos, lib = library(app)
     sounds.stock_files(lib)
     require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND2 placement')
@@ -399,7 +428,7 @@ def packbits(data):
 
 def resource_pages(key, data, epoch):
     """Publish a new immutable compressed file, with its root last."""
-    require(key in (0, FACTORY_KEY) and 0 < len(data) <= 24576, 'invalid migration resource')
+    require(key in (0, FACTORY_KEY, STARTUP) and 0 < len(data) <= 24576, 'invalid migration resource')
     root = bytearray(ERASED[:256])
     parts = (len(data)+1639)//1640
     for i in range(parts):
@@ -413,6 +442,9 @@ def resource_pages(key, data, epoch):
             struct.pack_into('<4sBBHQHH', p, 0, b'G1PG', 1, 1, len(part), epoch, j//232, 65535)
             p[24:24+len(part)] = part
             yield seal(p)
+    if key == STARTUP:
+        struct.pack_into('<Q', root, 40, key)
+        key = 65535
     struct.pack_into('<4sBBHQHH', root, 0, b'G1PG', 2, 1, 64+11*parts, epoch+1, 0, key)
     struct.pack_into('<IIB', root, 24, len(data), crc32(data), parts)
     yield seal(root)
@@ -438,7 +470,21 @@ def root_format(page, named):
     return seal(p)
 
 
-def compact(old, old_first, first, files, *, original, fresh=False, named=False):
+def startup_root(page):
+    return (page[:5] == b'G1PG\x02' and word(page, 16) == 0xffff0000 and
+            struct.unpack_from('<Q', page, 40)[0] & NAME_MASK == STARTUP & NAME_MASK)
+
+
+def without_startup(pages):
+    # DATA is keyed by chunk revision, not filename. Copies can share chunks.
+    kept = [p for p in pages if not startup_root(p)]
+    referenced = {p[i:i+8] for p in kept if p[:5] == b'G1PG\x02'
+                  for i in range(88, 88+11*p[32], 11)}
+    return [p for p in kept if p[:5] != b'G1PG\x01' or p[8:16] in referenced]
+
+
+def compact(old, old_first, first, files, *, original, fresh=False, named=False,
+            startup=None, preserve_startup=False):
     live = b'' if fresh else sounds.read_records(old, old_first, 'pages')
     sectors = [*range(first, 0xe0), *range(0xe5, 0xff)]
     wear, pages, epoch = {}, [], 0
@@ -446,9 +492,27 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False)
         p = live[i:i+256]
         epoch = max(epoch, int.from_bytes(p[8:16], 'little'))
         if p[:4] == b'G1FS':
-            wear[word(p, 24)] = word(p, 16)
+            sector = word(p, 24)
+            wear[sector] = word(p, 16)
+            # The live export omits tombstones and abandoned transactions.
+            # Never reuse their revisions for a new publication.
+            for j in range(1, 15):
+                at = sector*4096 + j*256
+                record = old[at:at+256]
+                if record[:4] == b'G1PG' and seal(bytearray(record)) == record:
+                    epoch = max(epoch, int.from_bytes(record[8:16], 'little'))
         else:
             pages.append(p)
+    if startup is not None:
+        require(named, 'startup.fs requires named files')
+        pages = without_startup(pages)
+        files[STARTUP] = startup
+        pages.extend(resource_pages(STARTUP, startup, epoch))
+        epoch = int.from_bytes(pages[-1][8:16], 'little')
+    elif preserve_startup:
+        require([struct.unpack_from('<Q', p, 40)[0] for p in pages if startup_root(p)] == [STARTUP],
+                'invalid startup.fs flags; supply --startup')
+    require(sum(k >= 35 for k in files) <= 29, 'G1FS journal exceeds 29 dynamic names')
     if fresh:
         cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
         files[0] = subprocess.check_output([cli, 'factory-work'])
@@ -488,19 +552,22 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False)
     return result
 
 
-def prepare(snapshot, update, replace_sounds=False):
+def prepare(snapshot, update, replace_sounds=False, startup=None):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
     gfx = isinstance(lib, dict)
     old_first = None
     old_gfx = None
+    installed = False
     if not fresh and meta['map'] == 4:
         old_first, app = layout(old)
         old_gfx = gfx_tail(app)
     if old_gfx:
         require(gfx, 'cannot downgrade GFX1 sound library')
-        previous = gfx_files(old_gfx)
+        previous = gfx_profile(app, old_gfx)
+        installed = previous.startup
+        require(not installed or lib.startup, 'cannot downgrade GFX1 startup')
         require(not previous.drawers or lib.drawers, 'cannot downgrade GFX1 drawers')
         for name, data in previous.items():
             if name == 'moon.bc' or not name.endswith(('.bc', '.pi')):
@@ -526,9 +593,25 @@ def prepare(snapshot, update, replace_sounds=False):
     files = {} if fresh else sounds.projects(source, old_first)
     if gfx:
         check_namespace(files, lib)
+    replacement = None
+    if gfx and lib.startup:
+        if not installed:
+            require(STARTUP not in files, 'G1FS name collision: startup.fs')
+            require(startup is not None, 'conversion requires --startup')
+        if startup is not None:
+            with startup.open('rb') as f:
+                replacement = f.read(1640)
+            check_startup(replacement)
+        else:
+            require(STARTUP in files, 'missing startup.fs; supply --startup to repair')
+            check_startup(files[STARTUP])
+    else:
+        require(startup is None, '--startup requires G1I4 firmware')
     flash = bytearray(old)
     flash[0x4000:first*4096] = base[0x4000:first*4096]
-    for s, sector in compact(source, old_first, first, files, original=old, fresh=fresh, named=named).items():
+    sectors = compact(source, old_first, first, files, original=old, fresh=fresh,
+                      named=named, startup=replacement, preserve_startup=installed and startup is None)
+    for s, sector in sectors.items():
         flash[s*4096:(s+1)*4096] = sector
     for key, work in files.items():
         if key <= 32:
@@ -602,6 +685,16 @@ def persist(path, data):
 
 
 def run(args):
+    if args.command == 'startup':
+        flash, meta = snapshot_data(args.backup)
+        require(meta and meta['map'] == 4, 'expected G1I4 backup')
+        first, app = layout(flash)
+        volume = gfx_tail(app)
+        require(volume and gfx_profile(app, volume).startup, 'missing G1 startup marker')
+        files = sounds.projects(flash, first)
+        require(STARTUP in files, 'missing startup.fs')
+        persist(args.output, files[STARTUP])
+        return
     if args.command == 'system':
         files = dict(system_files(*snapshot_data(args.backup)))
         if args.extract:
@@ -621,7 +714,7 @@ def run(args):
             persist(before, dump_zip(args.backup) if args.backup.suffix == '.bin' else args.backup.read_bytes())
         else:
             subprocess.run([cli, 'dump', before], check=True)
-        raw = prepare(before, args.firmware, args.replace_sounds)
+        raw = prepare(before, args.firmware, args.replace_sounds, args.startup)
         persist(package, b'G1J4'+sha256(raw).digest()+raw)
         for folder in (job, job.parent):
             fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -656,6 +749,9 @@ def main():
     system = commands.add_parser('system', help='list or extract read-only system files')
     system.add_argument('backup', type=Path)
     system.add_argument('--extract', nargs=2, metavar=('FILE', 'OUTPUT'))
+    startup = commands.add_parser('startup', help='extract startup.fs from a G1I4 backup')
+    startup.add_argument('backup', type=Path)
+    startup.add_argument('output', type=Path)
     for name in ('plan', 'update', 'resume', 'verify'):
         sub = commands.add_parser(name)
         if name in ('plan', 'update'):
@@ -663,6 +759,7 @@ def main():
             if name == 'plan':
                 sub.add_argument('backup', type=Path)
             sub.add_argument('--replace-sounds', action='store_true')
+            sub.add_argument('--startup', type=Path, help='install or replace G1I4 startup.fs')
         sub.add_argument('job', type=Path)
         if name == 'verify':
             sub.add_argument('after', type=Path)
