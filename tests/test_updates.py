@@ -133,6 +133,10 @@ class Startup(unittest.TestCase):
         shared[32] = 1
         other = updates.seal(shared)
         self.assertEqual(updates.without_startup(pages+[other]), [pages[0], other])
+        with patch.object(sounds, 'read_records', return_value=b''.join(pages)):
+            with self.assertRaisesRegex(ValueError, 'fragments'):
+                updates.compact(b'', 0x6d, 0x6d, {}, original=b'', named=True,
+                                preserve_startup=True)
         with patch.object(sounds, 'read_records', return_value=b''):
             with self.assertRaisesRegex(ValueError, '29 dynamic names'):
                 updates.compact(b'', 0x6d, 0x6d, dict.fromkeys(range(35, 64)),

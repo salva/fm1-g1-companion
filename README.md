@@ -5,6 +5,22 @@ flash por USB-MIDI, abrir proyectos, editar LOOP, STEP y SONG, escuchar
 la mezcla y exportar MIDI y WAV. El escritorio Linux incluye el actualizador
 experimental de G1. El cliente móvil sólo lee el dispositivo.
 
+### Arranque en Forth (G1I4 experimental, por consola)
+
+La primera conversión requiere un fichero explícito. Para preparar un
+trabajo sin escribir en el dispositivo y, más adelante, extraer el
+arranque de una copia de seguridad G1I4:
+
+```sh
+./g1-companion plan firmware.g1update before.zip trabajo --startup ../g1/core/forth/startup.fs
+./g1-companion startup copia-g1i4.zip mi-arranque.fs
+```
+
+En actualizaciones G1I4 posteriores se conserva el fichero. Usa `--startup`
+con `plan` o `update` para sustituirlo por una versión editada. Se comprueban
+el programa y sus referencias antes de crear el trabajo. No se puede volver
+a G1D4 con este procedimiento. La edición aún requiere una migración completa.
+
 ## Compilar el Companion
 
 Necesitas Rust/Cargo, Python 3, un compilador C, ALSA de desarrollo y
