@@ -13,7 +13,7 @@ const QUERY: &[u8] = &[240, 0, 50, 69, 0, 0, 0, 64, 127, 247];
 const FULL: &[u8] = &[240, 0, 50, 69, 8, 0, 0, 64, 0, 126, 1, 247];
 const PAGE: usize = 256;
 
-// Standard FM-1 identity uses a 7-bit bitstream, unlike H1's high-bit masks.
+// Standard FM-1 identity uses a 7-bit bitstream.
 fn identity(frame: &[u8]) -> Option<String> {
     if frame.len() != 41 || frame[0] != 240 || frame[40] != 247 {
         return None;
@@ -38,7 +38,42 @@ fn identity(frame: &[u8]) -> Option<String> {
         return None;
     }
     let text = std::str::from_utf8(raw[6..30].split(|&b| b == 0).next()?).ok()?;
-    text.starts_with("FM-1_").then(|| text.to_owned())
+    Some(text.to_owned())
+}
+
+fn g1_version(id: &str) -> Result<Option<String>> {
+    let suffix = id.strip_prefix("FM-1_471").context("Se requiere FM-1 G1")?;
+    if suffix.is_empty() {
+        return Ok(None);
+    }
+    ensure!(
+        suffix.len() == 6 && suffix.bytes().all(|v| v.is_ascii_digit()),
+        "Identidad G1 incorrecta"
+    );
+    Ok(Some(format!(
+        "{}.{}.{}",
+        suffix[..2].parse::<u8>()?,
+        suffix[2..4].parse::<u8>()?,
+        suffix[4..].parse::<u8>()?
+    )))
+}
+
+/// Check both the live handshake and any saved capture intent before reading.
+pub fn validate_info(info: &Value) -> Result<()> {
+    let version = g1_version(info["identity"].as_str().context("Falta identidad G1")?)?;
+    ensure!(
+        info["model"] == "FM-1"
+            && info["firmware"] == "G1"
+            && info["version"].as_str().is_some_and(|v| !v.is_empty())
+            && version.is_none_or(|v| info["version"] == v)
+            && info["flash_read"] == true
+            && info["protocol"] == 1
+            && matches!(info["map"].as_u64(), Some(2..=4))
+            && info["size"] == SIZE
+            && info["page_size"] == PAGE,
+        "Se requiere FM-1 G1 con lectura de flash, protocolo 1 y mapa 2, 3 o 4"
+    );
+    Ok(())
 }
 
 fn digits<const N: usize>(v: u32) -> [u8; N] {
@@ -335,41 +370,20 @@ trait Protocol {
         let short = self
             .ask(QUERY, identity)?
             .context("Sin respuesta de identificación FM-1")?;
-        let full = self.ask(FULL, identity)?.filter(|s| s.starts_with(&short));
-        let id = full.as_ref().unwrap_or(&short);
-        let code = &id[5..];
-        let mut name = "Desconocido";
-        let mut version = None;
-        if code.starts_with("481") || code.starts_with("471") {
-            name = if code.starts_with("481") { "H1" } else { "G1" };
-            if full.is_some() && code.len() == 9 && code.bytes().all(|v| v.is_ascii_digit()) {
-                version = Some(format!(
-                    "{}.{}.{}",
-                    code[3..5].parse::<u8>()?,
-                    code[5..7].parse::<u8>()?,
-                    code[7..].parse::<u8>()?
-                ));
-            }
-        }
-        let mut info = json!({"model":"FM-1","firmware":name,"version":version,"identity":id,"flash_read":false});
-        if name == "G1" {
-            let details = String::from_utf8(self.command(b'I', 0)?)?;
-            let fields: Vec<_> = details.split_whitespace().collect();
-            ensure!(
-                fields.len() == 8 && fields[0] == "G1",
-                "Identidad G1 incorrecta"
-            );
-            if let Some(v) = version {
-                ensure!(v == fields[1], "Versiones de firmware incoherentes");
-            }
-            info["version"] = json!(fields[1]);
-            info["base"] = json!(fields[2]);
-            info["protocol"] = json!(fields[3].parse::<u32>()?);
-            info["size"] = json!(fields[4].parse::<u32>()?);
-            info["page_size"] = json!(fields[5].parse::<u32>()?);
-            info["map"] = json!(fields[6].parse::<u32>()?);
-            info["flash_read"] = json!(fields[7] == "READ");
-        }
+        g1_version(&short)?;
+        let id = self.ask(FULL, identity)?.unwrap_or_else(|| short.clone());
+        ensure!(id.starts_with(&short), "Identidades FM-1 incoherentes");
+        g1_version(&id)?;
+        let details = String::from_utf8(self.command(b'I', 0)?)?;
+        let fields: Vec<_> = details.split_whitespace().collect();
+        ensure!(fields.len() == 8, "Respuesta G1 incorrecta");
+        let info = json!({
+            "model":"FM-1","firmware":fields[0],"version":fields[1],"identity":id,
+            "base":fields[2],"protocol":fields[3].parse::<u32>()?,
+            "size":fields[4].parse::<u32>()?,"page_size":fields[5].parse::<u32>()?,
+            "map":fields[6].parse::<u32>()?,"flash_read":fields[7] == "READ"
+        });
+        validate_info(&info)?;
         Ok(info)
     }
 }
@@ -379,13 +393,7 @@ fn read_session(
     mut progress: impl FnMut(usize) -> Result<()>,
     mut command: impl FnMut(u8, usize) -> Result<Vec<u8>>,
 ) -> Result<Image> {
-    ensure!(
-        info["flash_read"] == true
-            && info["protocol"] == 1
-            && info["size"] == SIZE
-            && info["page_size"] == PAGE,
-        "El dispositivo no ofrece lectura de flash G1 v1"
-    );
+    validate_info(&info)?;
     progress(0)?;
     let result = (|| {
         ensure!(command(b'B', 0)?.is_empty(), "Inicio de sesión incorrecto");
@@ -434,7 +442,8 @@ fn read_session(
 fn disconnect_cancel_and_lost_end_ack_never_produce_an_image() {
     for stop in ["cable", "cancel", "ack"] {
         let mut ops = Vec::new();
-        let info = json!({"flash_read":true,"protocol":1,"size":SIZE,"page_size":PAGE});
+        let info = json!({"model":"FM-1","firmware":"G1","version":"0.2.0","identity":"FM-1_471",
+            "flash_read":true,"protocol":1,"map":2,"size":SIZE,"page_size":PAGE});
         let result = read_session(
             1,
             info,

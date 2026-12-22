@@ -59,16 +59,12 @@ fn import(path: PathBuf) -> Output {
     checkpoint()?;
     let (doc, origin) = match path.extension().and_then(|s| s.to_str()) {
         Some("json") => (RenderInput::read(&path).map_err(|_| INPUT)?, "project"),
-        Some("bin" | "zip") => {
+        Some("zip") => {
             let image = Image::open(&path).map_err(|_| INPUT)?;
             checkpoint()?;
             (
                 project::convert(&image).map_err(|_| PROJECT)?,
-                if image.checked {
-                    "image_checked"
-                } else {
-                    "image_unchecked"
-                },
+                "image_checked",
             )
         }
         _ => return Err(INPUT.into()),
@@ -399,35 +395,31 @@ pub extern "C" fn fm1_v1_close(id: i64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crc32fast::hash;
+    use sha2::{Digest, Sha256};
 
     #[test]
     fn missing_midi_keeps_audio_and_reimportable_project() {
-        let mut bytes = vec![255; crate::flash::SIZE];
-        let state = &mut bytes[0xfc000..0xfd000];
-        state.fill(0);
-        state[..4].copy_from_slice(b"X0X0");
-        state[12..16].copy_from_slice(&3344u32.to_le_bytes());
-        state[256..261].copy_from_slice(b"H1H1\x09");
-        state[268] = 120;
-        let crc = hash(&state[256..3600]);
-        state[16..20].copy_from_slice(&crc.to_le_bytes());
-        let crc = hash(&state[..28]);
-        state[28..32].copy_from_slice(&crc.to_le_bytes());
-        let ring = &mut bytes[0xc8000..];
-        ring[..4].copy_from_slice(b"H1LR");
-        ring[8..12].copy_from_slice(&2364u32.to_le_bytes());
-        let data = &mut ring[256..256 + 2364];
-        data.fill(0);
-        data[..16].copy_from_slice(b"H1LP\x02\0\0\0\x60\0\0\0H1SG");
-        let crc = hash(data);
-        ring[12..16].copy_from_slice(&crc.to_le_bytes());
-        let doc = project::convert(&Image {
-            bytes,
-            checked: false,
-            manifest: json!({"sha256":"0".repeat(64)}),
-        })
-        .unwrap();
+        // A portable one-beat G1W1 project, independent of any flash backup.
+        let mut state = vec![0; 3344];
+        state[..5].copy_from_slice(b"H1H1\x09");
+        state[12] = 120;
+        let mut record = vec![0; 2364];
+        record[..16].copy_from_slice(b"H1LP\x02\0\0\0\x60\0\0\0H1SG");
+        let hash = Sha256::new()
+            .chain_update(&state)
+            .chain_update(&record)
+            .finalize();
+        let instruments: Vec<_> = (0..16)
+            .map(|i| {
+                json!({"index":i,"algorithm":0,
+            "adsr":[0,0,0,0],"lfo":[0,0,0,0],"fx":[0,0,0,0],"arp":[0,0,0,0],"attenuation":0})
+            })
+            .collect();
+        let doc = json!({"format":"fm1-companion/song/1",
+            "g1":{"profile":"G1W1","state":state,"record":record,"sound_id":null,"sha256":format!("{hash:x}")},
+            "music":{"tempo":120,"meter":[4,4],"ppq":96,"swing":0,"tune":0,"mode":"loop",
+            "loop_ticks":96,"events":[],"layers_enabled":false,"layers":[],"instruments":instruments,
+            "bars":1,"step_grid":0,"steps":[],"arrangement":{"enabled":false,"known_layers":[],"parts":[]}}});
         let input = RenderInput::build(&doc).unwrap();
         let mut expected = input.editor_info().unwrap();
         expected["delivery"]["midi"] = Value::Null;

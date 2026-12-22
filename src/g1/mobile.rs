@@ -93,7 +93,6 @@ impl Link {
         if root.is_empty() {
             return Ok(json!({"info":info}));
         }
-        ensure!(info["firmware"] == "G1", "Se requiere G1");
         let image = read_session(
             self.token,
             info,
@@ -214,10 +213,10 @@ pub unsafe extern "C" fn fm1_g1_step(id: u32, buf: *mut u8, n: usize) -> i32 {
 mod tests {
     use super::*;
 
-    fn identity_frame() -> Vec<u8> {
+    fn identity_frame(id: &[u8]) -> Vec<u8> {
         let mut raw = [0u8; 34];
         raw[..6].copy_from_slice(&[0, 89, 17, 27, 0, 0]);
-        raw[6..14].copy_from_slice(b"FM-1_471");
+        raw[6..6 + id.len()].copy_from_slice(id);
         raw[33] = 255 - raw[6..].iter().copied().fold(0u8, u8::wrapping_add);
         let mut f = vec![0; 41];
         f[0] = 240;
@@ -226,6 +225,85 @@ mod tests {
             f[1 + i / 7] |= ((raw[i / 8] >> (i % 8)) & 1) << (i % 7);
         }
         f
+    }
+
+    struct Probe<'a> {
+        short: &'a [u8],
+        full: &'a [u8],
+        details: &'a [u8],
+    }
+
+    impl Protocol for Probe<'_> {
+        fn token(&self) -> u32 {
+            1
+        }
+        fn ask<T>(
+            &mut self,
+            frame: &[u8],
+            decode: impl Fn(&[u8]) -> Option<T>,
+        ) -> Result<Option<T>> {
+            let response = if frame == QUERY {
+                identity_frame(self.short)
+            } else if frame == FULL {
+                assert_eq!(self.short, b"FM-1_471");
+                identity_frame(self.full)
+            } else {
+                assert_eq!(frame, request(b'I', self.token(), 0));
+                assert!(!self.details.is_empty());
+                reply(frame, self.details)
+            };
+            Ok(decode(&response))
+        }
+    }
+
+    #[test]
+    fn only_supported_g1_identities_and_read_maps() {
+        let short = b"FM-1_471";
+        let full = b"FM-1_471000200";
+        assert!(Probe {
+            short: b"FM-1_015",
+            full,
+            details: b""
+        }
+        .info()
+        .is_err());
+        for bad in [b"FM-1_015".as_slice(), b"FM-1_471junk", b"FM-1_47100020"] {
+            assert!(Probe {
+                short,
+                full: bad,
+                details: b""
+            }
+            .info()
+            .is_err());
+        }
+        for map in 1..=5 {
+            let text = format!("G1 0.2.0 opaque 1 1048576 256 {map} READ");
+            let info = Probe {
+                short,
+                full,
+                details: text.as_bytes(),
+            }
+            .info();
+            assert_eq!(info.is_ok(), (2..=4).contains(&map));
+            if let Ok(info) = info {
+                assert_eq!(info["base"], "opaque");
+                assert_eq!(info["map"], map);
+            }
+        }
+        for text in [
+            "G1 0.2.0 opaque 2 1048576 256 2 READ",
+            "G1 0.1.0 opaque 1 1048576 256 2 READ",
+            "G1 0.2.0 opaque 1 1048576 256 2 NONE",
+            "OTHER 0.2.0 opaque 1 1048576 256 2 READ",
+        ] {
+            assert!(Probe {
+                short,
+                full,
+                details: text.as_bytes()
+            }
+            .info()
+            .is_err());
+        }
     }
 
     fn reply(req: &[u8], data: &[u8]) -> Vec<u8> {
@@ -282,7 +360,7 @@ mod tests {
                 }
                 let tx: Vec<u8> = serde_json::from_value(e["tx"].clone()).unwrap();
                 if tx == QUERY || tx == FULL {
-                    rx = identity_frame();
+                    rx = identity_frame(b"FM-1_471");
                     continue;
                 }
                 if tx.is_empty() {
@@ -293,7 +371,7 @@ mod tests {
                 let op = tx[5];
                 assert_eq!(tx, request(op, id, if op == b'R' { pages } else { 0 }));
                 rx = match op {
-                    b'I' => reply(&tx, b"G1 0.1.0 H1@144e131 1 1048576 256 1 READ"),
+                    b'I' => reply(&tx, b"G1 0.2.0 H1@144e131 1 1048576 256 2 READ"),
                     b'B' => reply(&tx, &[]),
                     b'R' if fault == "cancel" => vec![1],
                     b'R' if bad_frame => {

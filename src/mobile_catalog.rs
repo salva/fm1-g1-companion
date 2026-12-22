@@ -19,17 +19,16 @@ fn inspect(path: &Path) -> Value {
                 "checked": image.checked,
                 "model": m["model"].as_str().filter(|s| s.len() <= 64),
                 "source": m["source"].as_str().filter(|s| s.len() <= 64),
-                "external": m["source_sha256_matched"] == true,
+                "map": m["map"],
+                "firmware": m["firmware"],
             })
         }
         Err(e) => {
             // Don't return paths or arbitrary strings from the provider.
             let reason = e.to_string();
-            let message = if reason.starts_with("El ZIP debe")
-                || reason.starts_with("Tamaño de flash")
-                || reason.starts_with("La copia de M-Flasher")
-                || reason.starts_with("SHA-256")
-                || reason.starts_with("Metadatos JSON")
+            let message = if reason.starts_with("Usa una copia G1")
+                || reason.starts_with("Se requiere")
+                || reason.starts_with("CRC32 o SHA-256")
             {
                 &reason
             } else {
@@ -75,28 +74,36 @@ mod tests {
     use std::fs::{self, File};
 
     #[test]
-    fn same_flash_without_song_across_containers() {
+    fn only_verified_g1_zip_even_without_song() {
+        use sha2::{Digest, Sha256};
         let dir = tempfile::tempdir().unwrap();
         let bin = dir.path().join("blank.bin");
         let zip = dir.path().join("backup.zip");
-        fs::write(&bin, vec![255; crate::flash::SIZE]).unwrap();
-        let raw = inspect(&bin);
-        assert_eq!(raw["checked"], false);
-        Image::open(&bin)
-            .unwrap()
-            .import(
-                &mut File::options()
-                    .create_new(true)
-                    .read(true)
-                    .write(true)
-                    .open(&zip)
-                    .unwrap(),
-            )
-            .unwrap();
+        let bytes = vec![255; crate::flash::SIZE];
+        fs::write(&bin, &bytes).unwrap();
+        assert!(inspect(&bin)["error"].is_string());
+        let manifest = json!({"schema":1,"source":"G1 USB-MIDI","model":"FM-1","firmware":"G1",
+            "identity":"FM-1_471","version":"0.2.0","base":"H1@144e131","flash_read":true,
+            "map":2,"protocol":1,"page_size":256,"session":5,"size":bytes.len(),
+            "crc32":crc32fast::hash(&bytes),"sha256":format!("{:x}",Sha256::digest(&bytes))});
+        Image {
+            bytes,
+            manifest: manifest.clone(),
+            checked: true,
+        }
+        .import(
+            &mut File::options()
+                .create_new(true)
+                .read(true)
+                .write(true)
+                .open(&zip)
+                .unwrap(),
+        )
+        .unwrap();
         let backup = inspect(&zip);
         assert_eq!(backup["checked"], true);
-        assert_eq!(backup["sha256"], raw["sha256"]);
-        fs::write(bin.with_extension("json"), b"{}").unwrap();
-        assert!(inspect(&bin)["error"].is_string());
+        assert_eq!(backup["sha256"], manifest["sha256"]);
+        fs::write(&zip, b"broken").unwrap();
+        assert!(inspect(&zip)["error"].is_string());
     }
 }

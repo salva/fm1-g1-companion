@@ -1,9 +1,9 @@
 //! Linux capture journal. The directory inode (never replaced) is the
 //! lease; state.json is replaced on every durable transition.
 use anyhow::{ensure, Context, Result};
-use fm1_h1::{
+use g1_core::{
     archive::Image,
-    g1::Device,
+    g1::{validate_info, Device},
     project::{self, RenderInput},
 };
 use serde::{Deserialize, Serialize};
@@ -148,6 +148,9 @@ fn reconcile(path: &Path, evidence: Option<&Evidence>, project: bool) -> Value {
 
 impl Job {
     fn prepare(root: &Path, inputs: Inputs, identity: Option<Value>) -> Result<Self> {
+        if let Some(info) = &identity {
+            validate_info(info)?;
+        }
         let dir = Builder::new()
             .prefix("job-")
             .rand_bytes(24)
@@ -441,7 +444,12 @@ pub fn run(port: &str, zip: &Path, project: Option<&Path>, options: &Options) ->
         let root = root()?;
         let mut job = if let Some(id) = &options.job {
             let task = Job::acquire(&root, id)?.context("Trabajo en curso")?;
-            ensure!(task.state.identity.is_some(), "Falta origen confirmado");
+            validate_info(
+                task.state
+                    .identity
+                    .as_ref()
+                    .context("Falta origen confirmado")?,
+            )?;
             task
         } else {
             let identity = options
@@ -488,31 +496,58 @@ pub fn run(port: &str, zip: &Path, project: Option<&Path>, options: &Options) ->
 mod tests {
     use super::*;
     use crc32fast::hash;
-    use fm1_h1::flash::SIZE;
+    use g1_core::flash::SIZE;
 
     fn image() -> Image {
+        // A single published GFP1 work file with a one-beat G1W1 loop.
+        let mut work = vec![0; 12 + 3344 + 2364];
+        work[..4].copy_from_slice(b"G1W1");
+        work[4..8].copy_from_slice(&3344u32.to_le_bytes());
+        work[8..12].copy_from_slice(&2364u32.to_le_bytes());
+        work[12..17].copy_from_slice(b"H1H1\x09");
+        work[24] = 120;
+        work[3356..3372].copy_from_slice(b"H1LP\x02\0\0\0\x60\0\0\0H1SG");
         let mut bytes = vec![255; SIZE];
-        let state = &mut bytes[0xfc000..0xfd000];
-        state.fill(0);
-        state[..4].copy_from_slice(b"X0X0");
-        state[8..12].copy_from_slice(&1u32.to_le_bytes());
-        state[12..16].copy_from_slice(&3344u32.to_le_bytes());
-        state[256..261].copy_from_slice(b"H1H1\x09");
-        state[268] = 110;
-        let crc = hash(&state[256..3600]);
-        state[16..20].copy_from_slice(&crc.to_le_bytes());
-        let crc = hash(&state[..28]);
-        state[28..32].copy_from_slice(&crc.to_le_bytes());
-        let record = &mut bytes[0xc8000..0xc9000];
-        record[..4].copy_from_slice(b"H1LR");
-        record[4..8].copy_from_slice(&1u32.to_le_bytes());
-        record[8..12].copy_from_slice(&2364u32.to_le_bytes());
-        record[256..2620].fill(0);
-        record[256..272].copy_from_slice(b"H1LP\x02\0\0\0\x60\0\0\0H1SG");
-        let crc = hash(&record[256..2620]);
-        record[12..16].copy_from_slice(&crc.to_le_bytes());
+        let sector = &mut bytes[0xa3000..0xa4000];
+        sector[..8].copy_from_slice(b"G1FSGFP1");
+        sector[16..20].fill(0);
+        sector[24..28].copy_from_slice(&0xa3u32.to_le_bytes());
+        let mut root = [255; 256];
+        root[..8].copy_from_slice(b"G1PG\x02\x01\x6c\0");
+        root[16..20].fill(0);
+        root[24..28].copy_from_slice(&(work.len() as u32).to_le_bytes());
+        root[28..32].copy_from_slice(&hash(&work).to_le_bytes());
+        root[32] = 4;
+        for (i, chunk) in work.chunks(1640).enumerate() {
+            let page = &mut sector[(i + 1) * 256..(i + 2) * 256];
+            page[..6].copy_from_slice(b"G1PG\x01\x01");
+            page[16..18].fill(0);
+            let mut used = 0u16;
+            let mut rest = chunk;
+            while let Some(&v) = rest.first() {
+                let n = rest.iter().take(128).take_while(|&&b| b == v).count();
+                let pos = 24 + used as usize;
+                page[pos..pos + 2].copy_from_slice(&[127 + n as u8, v]);
+                used += 2;
+                rest = &rest[n..];
+            }
+            page[6..8].copy_from_slice(&used.to_le_bytes());
+            let desc = &mut root[88 + 11 * i..];
+            desc[..8].copy_from_slice(&(i as u64 + 2).to_le_bytes());
+            desc[8..10].copy_from_slice(&(chunk.len() as u16).to_le_bytes());
+            desc[10] = 1;
+        }
+        sector[1280..1536].copy_from_slice(&root);
+        for (i, page) in sector.chunks_exact_mut(256).take(6).enumerate() {
+            page[8..16].copy_from_slice(&(i as u64 + 1).to_le_bytes());
+            page[20..24].fill(0);
+            let mut crc = crc32fast::Hasher::new_with_initial(0x31504647);
+            crc.update(page);
+            page[20..24].copy_from_slice(&crc.finalize().to_le_bytes());
+        }
         let manifest = json!({"schema":1,"source":"G1 USB-MIDI","size":SIZE,
-            "map":1,"base":"H1@144e131","protocol":1,"page_size":256,"session":5,
+            "model":"FM-1","firmware":"G1","version":"0.2.0","identity":"FM-1_471000200",
+            "map":2,"base":"H1@144e131","protocol":1,"page_size":256,"session":5,"flash_read":true,
             "crc32":hash(&bytes),"sha256":format!("{:x}", Sha256::digest(&bytes))});
         Image {
             bytes,

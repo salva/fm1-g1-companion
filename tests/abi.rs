@@ -1,4 +1,4 @@
-use fm1_h1::abi::*;
+use g1_core::abi::*;
 use std::{ptr::null_mut, thread, time::Duration};
 
 fn terminal(id: i64) -> i32 {
@@ -35,4 +35,10 @@ fn exclusive_cancel_error_and_stale_handle() {
     assert_eq!(fm1_v1_cancel(next), -4);
     assert_eq!(fm1_v1_close(next), 0);
     assert_eq!(fm1_v1_close(start()), 0);
+    let raw = dir.path().join("flash.bin");
+    std::fs::write(&raw, vec![255; g1_core::flash::SIZE]).unwrap();
+    let name = raw.to_str().unwrap().as_bytes();
+    let job = unsafe { fm1_v1_open(name.as_ptr(), name.len()) };
+    assert_eq!(terminal(job), -4);
+    assert_eq!(fm1_v1_close(job), 0);
 }

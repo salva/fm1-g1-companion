@@ -11,14 +11,20 @@ fn surviving_process_fences_recovery_and_stale_child_cannot_start() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let cli = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        Command::new(env!("CARGO_BIN_EXE_g1-core"))
             .env("HOME", root)
             .current_dir(root)
             .args(args)
             .output()
             .unwrap()
     };
-    let prepare = cli(&["dump", "take.zip", "--prepare", "{}"]);
+    assert!(!cli(&["dump", "take.zip", "--prepare", "{}"])
+        .status
+        .success());
+    let info = serde_json::json!({"model":"FM-1","firmware":"G1","version":"0.2.0",
+        "identity":"FM-1_471000200","base":"H1@144e131","protocol":1,
+        "size":1048576,"page_size":256,"map":4,"flash_read":true});
+    let prepare = cli(&["dump", "take.zip", "--prepare", &info.to_string()]);
     assert!(prepare.status.success(), "{:?}", prepare);
     let intent: Value = serde_json::from_slice(&prepare.stdout).unwrap();
     let id = intent["job"].as_str().unwrap();

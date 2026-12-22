@@ -4,7 +4,7 @@
 #include <string.h>
 #include <time.h>
 
-/* Pass an absolute path to a valid local project or snapshot. */
+/* Pass an absolute path to a G1 project or verified G1 snapshot ZIP. */
 int main(int argc, char **argv) {
     assert(argc == 2 && fm1_abi_version() == 1);
     const uint8_t *path = (const uint8_t *)argv[1];
@@ -35,6 +35,10 @@ int main(int argc, char **argv) {
         assert(fm1_v1_read(job, kind, data, size) == size);
         assert(data[size] == 0);
         assert(kind == FM1_MIDI ? !memcmp(data, "MThd", 4) : data[0] == '{');
+        if (kind == FM1_PROJECT) {
+            assert(strstr((const char *)data, "\"g1\""));
+            assert(strstr((const char *)data, "\"G1W1\""));
+        }
         free(data);
     }
     assert(fm1_v1_close(job) == 0);
