@@ -259,10 +259,12 @@ def check_startup(source):
     """Run the firmware parser, then check bindings against the admitted GFX1 profile."""
     require(0 < len(source) < 1640, 'invalid startup.fs size')
     checker = G1/'tools/check_startup.c'
-    require(checker.is_file(), 'missing G1 tools/check_startup.c')
     with tempfile.TemporaryDirectory(dir=os.getenv('G1_TEMP')) as temp:
-        exe = Path(temp)/'check_startup'
-        subprocess.run(['cc', '-O2', checker, '-o', exe], check=True)
+        exe = G1/'tools/check-startup'
+        if not exe.is_file():
+            require(checker.is_file(), 'missing G1 startup checker')
+            exe = Path(temp)/'check_startup'
+            subprocess.run(['cc', '-O2', checker, '-o', exe], check=True)
         result = subprocess.run([exe], input=source, stdout=subprocess.PIPE)
     require(result.returncode == 0 and len(result.stdout) == 38*8, 'invalid startup.fs')
     names = struct.unpack('<38Q', result.stdout)
@@ -510,8 +512,9 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
         pages.extend(resource_pages(STARTUP, startup, epoch))
         epoch = int.from_bytes(pages[-1][8:16], 'little')
     elif preserve_startup:
-        require([struct.unpack_from('<Q', p, 40)[0] for p in pages if startup_root(p)] == [STARTUP],
-                'invalid startup.fs flags; supply --startup')
+        roots = [p for p in pages if startup_root(p)]
+        require(len(roots) == 1 and roots[0][32] == 1 and struct.unpack_from('<Q', roots[0], 40)[0] == STARTUP,
+                'invalid startup.fs flags or fragments; supply --startup')
     require(sum(k >= 35 for k in files) <= 29, 'G1FS journal exceeds 29 dynamic names')
     if fresh:
         cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
