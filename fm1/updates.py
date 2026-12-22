@@ -52,13 +52,47 @@ def layout(flash):
 
 
 def library(app):
-    pos = app.find(b'G1FSSND1', 0x120)
+    pos = app.find(b'G1FSSND2', 0x120)
+    if pos < 0:
+        pos = app.find(b'G1FSSND1', 0x120)
     require(pos >= 0, 'missing sound library')
     n = word(app, pos+8)
     data = bytes(app[pos:pos+n])
     require(n == len(data) and n >= 32 and crc32(data[:28]+data[32:]) == word(data, 28),
             'sound library CRC mismatch')
     return pos, data
+
+
+def rebind_displays(previous, target):
+    """Keep the user's bank, references and custom Forth. Stock bytecode
+    and its shared prefix dictionary must always come from the same build."""
+    if target[4:8] != b'SND2':
+        raise ValueError('target requires a sound-owned animation library')
+    stock, _ = sounds.stock_files(target)
+    count = word(previous, 12)
+    start = word(previous, 20)+25696
+    end = word(previous, 24)
+    require(1 <= count <= 128 and word(previous, 16) == 32+sounds.ENTRY.size*count and
+            start == word(previous, 16)+83276+25696 and start <= end <= len(previous),
+            'invalid source library')
+    old_end = sounds.stock_files(previous)[1] if previous[4:8] == b'SND2' else start
+    result = bytearray(previous[:start]) + sounds.art_block(stock, start)
+    shift = len(result)-old_end
+    result.extend(previous[old_end:])
+    for i in range(count):
+        pos = 32+i*sounds.ENTRY.size
+        fields = list(sounds.ENTRY.unpack_from(previous, pos))
+        require(not fields[11] and not fields[12],
+                'native sound modules: rebuild for target and select --replace-sounds')
+        if fields[10]:
+            require(old_end <= fields[10] <= end-4, 'invalid custom animation offset')
+            fields[10] += shift
+        sounds.ENTRY.pack_into(result, pos, *fields)
+    result[4:8] = b'SND2'
+    struct.pack_into('<I', result, 8, len(result))
+    struct.pack_into('<I', result, 24, end+shift)
+    struct.pack_into('<I', result, 28, crc32(result[:28]+result[32:]))
+    return result
 
 
 def template(path):
@@ -74,7 +108,8 @@ def template(path):
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
     pos, lib = library(app)
-    require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND1 placement')
+    sounds.stock_files(lib)
+    require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND2 placement')
     return flash, loader, product, first, lib
 
 
@@ -157,11 +192,7 @@ def prepare(snapshot, update, replace_sounds=False):
         pkg.sfc(app, 0, len(app), 0, pkg.KEY)
         _, previous = library(app)
         if previous != lib:
-            # Position-dependent modules must be relinked for the new RAM window.
-            require(not any(sounds.ENTRY.unpack_from(previous, 32+i*44)[12]
-                            for i in range(word(previous, 12))),
-                    'native sound modules: rebuild for target and select --replace-sounds')
-            base, first = with_library(base, previous)
+            base, first = with_library(base, rebind_displays(previous, lib))
     # Map 2 never owned the extra map 3 sectors. Do not resurrect stale
     # records from them even if their headers happen to be valid GFP1.
     source = old
