@@ -353,25 +353,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fm1-h1"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "cc",
- "clap",
- "crc32fast",
- "ctrlc",
- "hound",
- "midir",
- "midly",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "zip",
-]
-
-[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -393,6 +374,25 @@ dependencies = [
  "futures-task",
  "pin-project-lite",
  "slab",
+]
+
+[[package]]
+name = "g1-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cc",
+ "clap",
+ "crc32fast",
+ "ctrlc",
+ "hound",
+ "midir",
+ "midly",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

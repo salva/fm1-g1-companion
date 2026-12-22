@@ -1,12 +1,16 @@
-# H1 en Android · R2
+# G1 en Android · R2
+
+Cargo usa Python 3 para copiar `../g1/core` y preparar el banco XQ en
+`OUT_DIR` con `tools/samples/stage_xq.py`. Para usar otro árbol de G1,
+define `G1_SOURCE` con la ruta a su raíz (incluidos `assets/xq` y `tools`).
 
 `bash mobile/build-android.sh x86_64` (o `arm64-v8a`) empaqueta el adaptador
-JNI y `libfm1_h1.so` de la misma compilación. Crear una instancia de
+JNI y `libg1_core.so` de la misma compilación. Crear una instancia de
 `RenderBridge(activity, flutterEngine.dartExecutor.binaryMessenger)` al
 configurar el motor y llamar a `dispose()` al desconectarlo.
 
 ```dart
-final renderer = H1Render();
+final renderer = G1Render();
 final wav = await renderer.prepare(library.root, song.project);
 // Pasar el mismo File a escucha y entrega. No moverlo ni borrarlo.
 ```
@@ -21,10 +25,10 @@ a `renderer.dispose()`. Canal `fm1/render`; sólo Android.
 viajan por Binder el identificador de directorio y el nombre del resultado.
 El proceso privado comprueba el proyecto y verifica formato, cuadros, tamaño
 RIFF y SHA-256 aun en aciertos de caché. La clave incluye versión de render,
-MASTER, revisión H1, arquitectura y bytes del proyecto. El sello se publica
+MASTER, huella de G1 con el banco XQ, arquitectura y bytes del proyecto. El sello se publica
 al final. Una pareja incompleta se regenera. Antes y después de preparar,
 limitar a 6 WAV y 256 MiB por orden de uso (fecha del sello), excepto los
-protegidos: resultado entrante y último WAV entregado por cada `H1Render`
+protegidos: resultado entrante y último WAV entregado por cada `G1Render`
 vivo hasta su sustitución o `dispose()`. Mantener el bloqueo de la sesión
 durante la entrega; los adjuntos del proveedor están fuera de esta caché.
 Antes de crear una petición se retiran directorios propios de más de una
@@ -43,7 +47,7 @@ Pruebas Linux con un proyecto sintético válido de varios segundos:
 ```sh
 cargo test --locked --lib mobile_render
 cargo rustc --locked --lib -- --cfg test
-python3 native/android-smoke.py target/debug/libfm1_h1.so proyecto.json
+python3 native/android-smoke.py target/debug/libg1_core.so proyecto.json
 ```
 
 El último ensayo usa Python ≥3.11 y un proceso nuevo por petición. Comprueba

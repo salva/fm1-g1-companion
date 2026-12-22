@@ -74,7 +74,7 @@ fn prepare(request: &Path) -> Result<String> {
 
     // Bump the domain when changing output parameters or renderer semantics.
     let key = Sha256::new()
-        .chain_update(b"fm1-wav-v1-master1000")
+        .chain_update(b"g1-wav-v1-master1000")
         .chain_update(music::ENGINE)
         .chain_update(std::env::consts::ARCH)
         .chain_update(bytes)
@@ -93,7 +93,7 @@ fn prepare(request: &Path) -> Result<String> {
         }
     }
     ensure!(!cancelled());
-    stage(c"Rendering H1");
+    stage(c"Rendering G1");
     let partial = request.join("audio.partial");
     let mut output = BufWriter::with_capacity(65536, File::create_new(&partial)?);
     music::wav_until(&song, &mut output, cancelled)?;
@@ -115,14 +115,14 @@ fn prepare(request: &Path) -> Result<String> {
 }
 
 #[no_mangle]
-pub extern "C" fn fm1_android_cancel() {
+pub extern "C" fn g1_android_cancel() {
     CANCEL.store(true, Ordering::Relaxed);
 }
 
 /// # Safety
 /// JNI supplies a live NUL-terminated private request directory and 69 writable bytes.
 #[no_mangle]
-pub unsafe extern "C" fn fm1_android_render(dir: *const std::ffi::c_char, name: *mut u8) -> i32 {
+pub unsafe extern "C" fn g1_android_render(dir: *const std::ffi::c_char, name: *mut u8) -> i32 {
     let result = std::panic::catch_unwind(|| -> Result<()> {
         let path = unsafe { std::ffi::CStr::from_ptr(dir) }.to_str()?;
         let basename = prepare(Path::new(path))?;

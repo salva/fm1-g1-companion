@@ -1,6 +1,6 @@
 """Linux: cargo rustc --locked --lib -- --cfg test
-python3 native/android-smoke.py target/debug/libfm1_h1.so proyecto.json
-Use a valid several-second synthetic project. Each child loads H1 afresh.
+python3 native/android-smoke.py target/debug/libg1_core.so proyecto.json
+Use a valid several-second synthetic project. Each child loads G1 afresh.
 """
 
 import ctypes
@@ -24,10 +24,10 @@ def worker(library, project, cache, cancel):
             def interrupt():
                 while not (request / "audio.partial").exists():
                     time.sleep(0.0001)
-                lib.fm1_android_cancel()
+                lib.g1_android_cancel()
 
             threading.Thread(target=interrupt, daemon=True).start()
-        status = lib.fm1_android_render(bytes(request), out)
+        status = lib.g1_android_render(bytes(request), out)
         if cancel:
             assert status == -1 and (request / "audio.partial").exists()
             assert not list(cache.glob("*.wav"))

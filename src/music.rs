@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
-pub const ENGINE: &str = env!("H1_REV");
+pub const ENGINE: &str = env!("G1_REV");
 
-/// Encode the legacy loop capture using the exact H1 H/D/E layout.
+/// Match the G1 loop export frames in app/comms.h (distinct from snapshot SysEx).
 pub fn sysex(song: &Song) -> Vec<u8> {
     let mut raw = Vec::new();
     let mut frame = |kind: u8, prefix: &[u8], payload: &[u8]| {
-        raw.extend_from_slice(b"\xf0\x7dh1");
+        raw.extend_from_slice(&[0xf0, 0x7d, 0x68, 0x31]);
         raw.push(kind);
         raw.extend_from_slice(prefix);
         for bytes in payload.chunks(7) {
@@ -73,11 +73,11 @@ pub fn wav_until(
         sample_format: hound::SampleFormat::Int,
     };
     let mut writer = hound::WavWriter::new(output, spec)?;
-    // The pinned C engine has global state, including tails and gain.
+    // The G1 engine has global state, including tails and gain.
     static USED: AtomicBool = AtomicBool::new(false);
     ensure!(
         !USED.swap(true, Ordering::SeqCst),
-        "El motor H1 requiere un proceso nuevo por canción"
+        "El motor G1 requiere un proceso nuevo por canción"
     );
     // SAFETY: Song validated both lengths; buffers live through the synchronous load.
     let status = unsafe {
@@ -88,7 +88,7 @@ pub fn wav_until(
             song.combined().len() as u32,
         )
     };
-    ensure!(status == 0, "H1 rechazó el estado o la canción");
+    ensure!(status == 0, "G1 rechazó el estado o la canción");
     let mut pcm = [0i32; 512];
     let mut frame = 0u64;
     for pos in (0..frames).step_by(256) {
@@ -240,7 +240,7 @@ fn encode(song: &Song, arranged: bool) -> Result<(Vec<u8>, Delivery)> {
             if layer > 0 {
                 format!("Capa {layer}")
             } else {
-                format!("H1 parte {}", -layer)
+                format!("G1 parte {}", -layer)
             }
         })
         .collect();

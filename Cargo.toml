@@ -1,9 +1,10 @@
 [package]
-name = "fm1-h1"
+name = "g1-core"
 version = "0.1.0"
 edition = "2021"
 
 [lib]
+name = "g1_core"
 crate-type = ["rlib", "cdylib", "staticlib"]
 
 [features]

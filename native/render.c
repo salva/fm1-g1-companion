@@ -1,7 +1,7 @@
 #include "h1.h"
 #include <stdint.h>
 
-/* The CLI renders one song per process: H1 uses static voice and FX state. */
+/* The CLI renders one song per process: G1 uses static voice and FX state. */
 int companion_start(const uint8_t *state, uint32_t ns, const uint8_t *song, uint32_t n) {
     h1_init(44100);
     if (h1_state_load(state, ns) != 0 || h1_loop_load(song, n) != 0)
@@ -14,7 +14,7 @@ int companion_start(const uint8_t *state, uint32_t ns, const uint8_t *song, uint
 
 void companion_render(int32_t *pcm, uint32_t n, uint32_t frame_ms) {
     static float gain_now;
-    /* H1 app_render, MASTER at full scale, including MAX VOL and smoothing. */
+    /* G1 app_render, MASTER at full scale, including MAX VOL and smoothing. */
     float cap = h1_volume_cap() * 0.001f;
     float gain = cap * cap;
     gain *= gain;
