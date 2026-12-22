@@ -1,4 +1,4 @@
-//! Portable musical document. Only the H1 adapter needs the original blobs.
+//! Portable musical document. Only the G1 adapter needs the original blobs.
 use crate::{
     archive::Image,
     flash::{instrument, Song},
@@ -12,41 +12,30 @@ use std::{fs::File, io::Read, path::Path};
 const FORMAT: &str = "fm1-companion/song/1";
 pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 
-// Call only after build: it compares the entire music tree with H1's
+// Call only after build: it compares the entire music tree with G1's
 // reconstruction and validates the profile, byte arrays and component hash.
 pub(crate) fn shareable(doc: &Value) -> bool {
     fn fields(v: &Value, names: &[&str]) -> bool {
         v.as_object()
             .is_some_and(|o| o.keys().all(|k| names.contains(&k.as_str())))
     }
-    if !fields(doc, &["format", "music", "source", "h1"])
-        || !fields(&doc["h1"], &["profile", "state", "record", "sha256"])
+    if !fields(doc, &["format", "music", "source", "g1"])
+        || !fields(
+            &doc["g1"],
+            &["profile", "state", "record", "sound_id", "sha256"],
+        )
     {
         return false;
     }
     let Some(source) = doc.get("source") else {
         return true;
     };
-    let state = &source["state"];
-    let record = &source["record"];
-    let sequence = |v: &Value| {
-        v["secuencia"]
-            .as_u64()
-            .is_some_and(|n| n <= u32::MAX as u64)
-    };
-    fields(source, &["sha256", "state", "record"])
+    fields(source, &["sha256", "map", "key"])
+        && matches!(source["map"].as_u64(), Some(2..=4))
+        && source["key"] == 0
         && source["sha256"]
             .as_str()
             .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        && fields(state, &["offset", "secuencia", "version"])
-        && state["version"] == 9
-        && matches!(state["offset"].as_u64(), Some(0xfc000 | 0xfd000))
-        && sequence(state)
-        && fields(record, &["offset", "secuencia"])
-        && record["offset"]
-            .as_u64()
-            .is_some_and(|n| (0xc8000..0xdc000).contains(&n) && n % 256 == 0)
-        && sequence(record)
 }
 
 fn word(b: &[u8]) -> u16 {
@@ -109,36 +98,32 @@ fn musical(song: &Song) -> Value {
     })
 }
 
-fn checksum(state: &[u8], record: &[u8]) -> String {
+fn checksum(state: &[u8], sound_id: Option<u32>, record: &[u8]) -> String {
     format!(
         "{:x}",
         Sha256::new()
             .chain_update(state)
+            .chain_update(sound_id.map(u32::to_le_bytes).as_slice().as_flattened())
             .chain_update(record)
             .finalize()
     )
 }
 
 pub fn convert(image: &Image) -> Result<Value> {
-    if image.manifest["source"] == "G1 USB-MIDI" {
-        ensure!(
-            image.manifest["map"] == 1 && image.manifest["base"] == "H1@144e131",
-            "Perfil G1 no compatible; se conserva la imagen"
-        );
-    }
-    let song = Song::parse(&image.bytes)?;
-    let info = song.describe();
+    let work = image.work()?;
+    let song = Song::parse(&work)?;
     Ok(json!({
         "format":FORMAT,"music":musical(&song),
-        "source":{"sha256":image.manifest["sha256"],"state":info["estado"],"record":info["registro"]},
-        "h1":{"profile":"H1@144e131","state":song.state(),"record":song.combined(),
-              "sha256":checksum(song.state(),song.combined())}
+        "source":{"sha256":image.manifest["sha256"],"map":image.manifest["map"],"key":0},
+        "g1":{"profile":"G1W1","state":song.state(),"sound_id":song.sound_id(),"record":song.combined(),
+               "sha256":checksum(song.state(),song.sound_id(),song.combined())}
     }))
 }
 
 /// Isolated input for one render. No flash headers, offsets or write plan.
 pub struct RenderInput {
     state: Vec<u8>,
+    sound_id: Option<u32>,
     record: Vec<u8>,
 }
 
@@ -263,7 +248,7 @@ fn apply_arrangement(s: &mut [u8], arr: &Value) -> Result<()> {
     Ok(())
 }
 
-// Keep untouched slots byte-identical (including H1's zero velocity
+// Keep untouched slots byte-identical (including G1's zero velocity
 // sentinel). Only slots removed from the document are cleared.
 fn apply_steps(s: &mut [u8], steps: &[Value]) -> Result<()> {
     let mut used = [false; 512];
@@ -300,7 +285,7 @@ fn array(v: &Value) -> Result<&Vec<Value>> {
     v.as_array().context("Se esperaba una lista en el proyecto")
 }
 
-// H1 stores independent attacks and releases, not note IDs. Overlapping
+// G1 stores independent attacks and releases, not note IDs. Overlapping
 // attacks of the same key have no unique pairing; leave the cluster intact.
 fn loop_notes(events: &[Value]) -> Vec<Value> {
     use std::collections::BTreeMap;
@@ -597,7 +582,7 @@ impl RenderInput {
     }
 
     pub fn song(&self) -> Result<Song<'_>> {
-        Song::from_project(&self.state, &self.record)
+        Song::from_project(&self.state, &self.record, self.sound_id)
     }
 
     pub fn open(path: &Path) -> Result<Self> {
@@ -745,18 +730,19 @@ impl RenderInput {
     }
 
     pub fn build(doc: &Value) -> Result<Self> {
-        let h = &doc["h1"];
+        let h = &doc["g1"];
         ensure!(
-            doc["format"] == FORMAT && h["profile"] == "H1@144e131",
-            "Versión de proyecto o perfil H1 no compatible"
+            doc["format"] == FORMAT && h["profile"] == "G1W1",
+            "Versión de proyecto o perfil G1 no compatible"
         );
         let mut input = Self {
             state: serde_json::from_value(h["state"].clone())?,
+            sound_id: serde_json::from_value(h["sound_id"].clone())?,
             record: serde_json::from_value(h["record"].clone())?,
         };
         ensure!(
-            h["sha256"] == checksum(&input.state, &input.record),
-            "Componentes H1 dañados"
+            h["sha256"] == checksum(&input.state, input.sound_id, &input.record),
+            "Componentes G1 dañados"
         );
         let original = input.song()?;
         let original_split = original.loop_data().len();
@@ -808,7 +794,7 @@ impl RenderInput {
                 e[4] = part;
             }
             let velocity = byte(&v["velocity"], 127)?;
-            // Preserve H1's zero sentinel on untouched notes.
+            // Preserve G1's zero sentinel on untouched notes.
             if !(e[6] == 0 && e[3] & 1 != 0 && velocity == 127) {
                 e[6] = velocity;
             }
@@ -832,7 +818,7 @@ impl RenderInput {
                 | u8::from(track["mute"] == true)
                 | (u8::from(track["solo"] == true) << 1);
         }
-        // A mismatched part loses its layer when H1 loads the event.
+        // A mismatched part loses its layer when G1 loads the event.
         let new = input.song()?;
         let initial = &h["record"];
         for i in 0..512 {
@@ -874,7 +860,7 @@ impl RenderInput {
         }
         ensure!(
             actual == *m,
-            "Edición no representable por el adaptador H1; no se ha sustituido por el original"
+            "Edición no representable por el adaptador G1; no se ha sustituido por el original"
         );
         Ok(input)
     }
