@@ -7,6 +7,45 @@ use std::collections::BTreeMap;
 const PAYLOAD: usize = 232;
 const MAX_FILE: usize = 24576;
 const VOLUME: u32 = u32::from_le_bytes(*b"GFP1");
+const NAME: u64 = (1 << 60) - 1;
+const COMPRESSED: u64 = 1 << 60;
+
+fn legacy(k: u32) -> u64 {
+    let name = match k {
+        0 => 0xd870000002d23d7,
+        33 => 0x1834c7389514153,
+        34 => 0x24201948f503046,
+        _ => {
+            let ext = match k {
+                1..=32 => 7 + 54 * 64,
+                35..=47 => 2 + 9 * 64,
+                _ => 19 + 13 * 64,
+            };
+            u64::from(53 + k / 10 + 64 * (53 + k % 10)) | (ext << 48)
+        }
+    };
+    name | if k < 48 && k != 33 { COMPRESSED } else { 0 }
+}
+
+fn entry(p: &[u8]) -> Result<u64> {
+    ensure!(short(p, 16) == 0, "Ordinal de raíz inválido");
+    let key = short(p, 18);
+    if key < 64 {
+        return Ok(legacy(key as u32));
+    }
+    let name = id(p, 40);
+    ensure!(
+        key == 65535 && name >> 62 == 0 && name & 63 != 0,
+        "Nombre GFP1 inválido"
+    );
+    for i in [1, 2, 3, 4, 5, 6, 7, 9] {
+        ensure!(
+            name >> (6 * i) & 63 == 0 || name >> (6 * i - 6) & 63 != 0,
+            "Relleno GFP1 inválido"
+        );
+    }
+    Ok(name)
+}
 
 fn short(b: &[u8], at: usize) -> usize {
     u16::from_le_bytes(b[at..at + 2].try_into().unwrap()) as usize
@@ -126,7 +165,7 @@ fn unpack(mut coded: &[u8], out: &mut Vec<u8>, end: usize) -> Result<()> {
 
 type Fragments<'a> = BTreeMap<u64, Vec<&'a [u8]>>;
 
-fn read_file(key: u32, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> {
+fn read_file(flags: u64, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> {
     let parts = usize::from(root[32]);
     let size = word(root, 24) as usize;
     ensure!(
@@ -164,7 +203,7 @@ fn read_file(key: u32, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> {
             );
             coded.extend_from_slice(&page[24..24 + len]);
         }
-        if key < 48 && key != 33 {
+        if flags & COMPRESSED != 0 {
             unpack(&coded, &mut out, end)?;
         } else {
             ensure!(coded.len() == n, "Longitud GFP1 incorrecta");
@@ -188,7 +227,7 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     let mut epochs = vec![0; sectors.len()];
     let mut quarantined = false;
     let mut reclaim: Option<(usize, &[u8])> = None;
-    let mut roots: BTreeMap<u32, &[u8]> = BTreeMap::new();
+    let mut roots: BTreeMap<u64, &[u8]> = BTreeMap::new();
     let mut fragments = Fragments::new();
     let mut high = 0;
     for (s, &physical) in sectors.iter().enumerate() {
@@ -226,8 +265,7 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
             match page[4] {
                 1 => fragments.entry(seq).or_default().push(page),
                 2 | 3 => {
-                    let key = short(page, 18) as u32;
-                    ensure!(key < 64, "Clave GFP1 inválida");
+                    let key = entry(page)? & NAME;
                     if let Some(&old) = roots.get(&key) {
                         let previous = id(old, 8);
                         ensure!(
@@ -262,9 +300,13 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     let mut live = BTreeMap::new();
     for (key, root) in roots {
         if root[4] == 2 {
-            let data = read_file(key, root, &fragments)
+            let data = read_file(entry(root)?, root, &fragments)
                 .with_context(|| format!("Archivo GFP1 {key} inválido"))?;
-            live.insert(key, data);
+            // Only project-facing API slots are numeric. Validate even files
+            // outside that API; never truncate a name to get a slot.
+            if let Some(slot) = (0..64).find(|&k| legacy(k) & NAME == key) {
+                live.insert(slot, data);
+            }
         }
     }
     Ok(live)
@@ -392,6 +434,26 @@ mod tests {
         assert!(files(&bytes, 3).is_err());
         bytes[0xfbfff] = 255;
         bytes.copy_within(0xfb000..0xfc000, 0xfa000);
+        assert!(files(&bytes, 3).is_err());
+    }
+
+    #[test]
+    fn named_roots_mask_flags_and_override_legacy() {
+        let mut bytes = volume(0xfb);
+        let mut data = record(1, 2, 65535, 3);
+        data[24..27].copy_from_slice(b"raw");
+        put(&mut bytes, 0xfb1, data);
+        put(&mut bytes, 0xfb2, root(3, 0, b"old"));
+        let mut named = root(4, 65535, b"raw");
+        named[40..48].copy_from_slice(&0x2d870000002d23d7u64.to_le_bytes());
+        put(&mut bytes, 0xfb3, named);
+        assert_eq!(work(&bytes, 3).unwrap(), b"raw");
+        let mut deleted = record(3, 5, 65535, 0);
+        deleted[40..48].copy_from_slice(&legacy(0).to_le_bytes());
+        put(&mut bytes, 0xfb4, deleted);
+        assert!(files(&bytes, 3).unwrap().is_empty());
+        deleted[47] |= 0x40;
+        put(&mut bytes, 0xfb4, deleted);
         assert!(files(&bytes, 3).is_err());
     }
 
