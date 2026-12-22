@@ -131,7 +131,8 @@ def layout(flash):
     offset = kernel_offset(app)
     if offset is not None:
         require(size > 8 and first < 0x50, 'invalid G1K4 SDK boundary')
-        require(word(app, 36) == 0x120 and app[48:56] == b'app.bin\0' and
+        require(app[16:30] == b'app_area_head\0' and
+                word(app, 36) == 0x120 and app[48:56] == b'app.bin\0' and
                 word(app, block+4) == 32 and word(app, block+36) == 64 and
                 word(app, block+40) == 655, 'invalid G1K4 SDK entries')
         require(flash[end:0x4000+offset] == b'\xff'*(-end % 32), 'invalid G1K4 alignment gap')
@@ -754,6 +755,13 @@ def install(raw, resume):
         dev.link.close()
 
 
+def job_envelope(raw):
+    # Older resume commands know only G1J4 and do not inspect the SDK.
+    _, app = layout(raw[1044:1044+1048576])
+    tag = b'G1Q4' if kernel_offset(app) is not None else b'G1J4'
+    return tag+sha256(raw).digest()+raw
+
+
 def persist(path, data):
     with path.open('xb') as f:
         f.write(data)
@@ -786,13 +794,15 @@ def run(args):
     cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
     before, package = job/SNAPSHOT, job/PACKAGE
     if args.command in ('plan', 'update'):
+        if args.command == 'update':
+            require(args.firmware.read_bytes()[:4] != b'G1K4', 'experimental G1K4 jobs are offline only')
         job.mkdir(mode=0o700, parents=True)
         if args.command == 'plan':
             persist(before, dump_zip(args.backup) if args.backup.suffix == '.bin' else args.backup.read_bytes())
         else:
             subprocess.run([cli, 'dump', before], check=True)
         raw = prepare(before, args.firmware, args.replace_sounds, args.startup)
-        persist(package, b'G1J4'+sha256(raw).digest()+raw)
+        persist(package, job_envelope(raw))
         for folder in (job, job.parent):
             fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
             try:
@@ -804,7 +814,9 @@ def run(args):
             return
     envelope = package.read_bytes()
     raw = envelope[36:]
-    require(envelope[:4] == b'G1J4' and sha256(raw).digest() == envelope[4:36], 'damaged migration package')
+    require(envelope[:4] == b'G1J4' or (args.command == 'verify' and envelope[:4] == b'G1Q4'),
+            'unsupported or offline migration package')
+    require(envelope == job_envelope(raw), 'damaged migration package')
     old, _ = snapshot_data(before) if args.command == 'verify' else sounds.backup(before)
     image = raw[1044:1044+1048576]
     require(sha256(raw[1044+1048576:]).hexdigest() == LOADER_SHA256 and

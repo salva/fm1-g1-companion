@@ -342,7 +342,7 @@ def plan(snapshot, firmware, folder, job):
     raw = u.prepare(snapshot, firmware, projects=projects)
     job.mkdir(mode=0o700)
     u.persist(job/u.SNAPSHOT, snapshot.read_bytes())
-    u.persist(job/u.PACKAGE, b'G1J4'+u.sha256(raw).digest()+raw)
+    u.persist(job/u.PACKAGE, u.job_envelope(raw))
     rows = (folder/'songs.txt').read_text().splitlines()
     index = [f'{i:02} {row[3:]}' for i, row in enumerate(rows, 2)]
     u.persist(job/'slots.txt', ('\n'.join(index)+'\n32 Pre-demo working copy\n').encode())
