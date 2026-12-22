@@ -24,6 +24,9 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Emitir el estado inicial del motor para una migración sin proyectos G1.
+    #[command(hide = true)]
+    FactoryWork,
     #[cfg(feature = "midir")]
     /// Enumerar puertos MIDI con entrada y salida sin transmitir mensajes.
     Ports,
@@ -362,6 +365,39 @@ fn main() -> Result<()> {
         return library(action);
     }
     let source = match &cli.command {
+        Command::FactoryWork => {
+            use std::io::Write;
+            unsafe extern "C" {
+                fn h1_init(rate: u32);
+                fn h1_state(size: *mut u32) -> *const std::ffi::c_void;
+                fn h1_loop(size: *mut u32) -> *const std::ffi::c_void;
+                fn h1_song(size: *mut u32) -> *const std::ffi::c_void;
+            }
+            let mut work = b"G1W1".to_vec();
+            work.resize(12, 0);
+            // This process owns the engine. Copy each static blob before
+            // calling the next getter, with no audio thread running.
+            unsafe {
+                h1_init(44100);
+                type Blob = unsafe extern "C" fn(*mut u32) -> *const std::ffi::c_void;
+                let mut lengths = [0u32; 2];
+                for (field, get) in [(0, h1_state as Blob), (1, h1_loop), (1, h1_song)] {
+                    let mut size = 0u32;
+                    let ptr = get(&mut size);
+                    ensure!(!ptr.is_null() && (1..=24576).contains(&size));
+                    lengths[field] += size;
+                    work.extend_from_slice(std::slice::from_raw_parts(
+                        ptr.cast::<u8>(),
+                        size as usize,
+                    ));
+                }
+                work[4..8].copy_from_slice(&lengths[0].to_le_bytes());
+                work[8..12].copy_from_slice(&lengths[1].to_le_bytes());
+            }
+            Song::parse(&work)?;
+            std::io::stdout().write_all(&work)?;
+            return Ok(());
+        }
         #[cfg(feature = "midir")]
         Command::Ports => {
             println!("{}", serde_json::to_string(&g1_core::g1::Device::ports()?)?);
@@ -480,7 +516,7 @@ fn main() -> Result<()> {
     }
     let image = Image::open(source)?;
     match cli.command {
-        Command::Save { .. } => unreachable!(),
+        Command::FactoryWork | Command::Save { .. } => unreachable!(),
         Command::Project { output, .. } => save_project(&output, &project::convert(&image)?)?,
         Command::Songs {
             action: Songs::List { .. },

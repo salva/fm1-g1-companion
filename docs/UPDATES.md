@@ -31,3 +31,24 @@ con código nativo hay que reconstruirlo para el destino y seleccionar
 
 Validación realizada en simulador y modelo NOR. Falta comprobar en
 hardware el arranque con metadatos compactos y la recuperación física.
+
+## Datos de fábrica y recuperación
+
+`plan` también admite un volcado completo de un FM-1 no G1 obtenido con
+m-flasher (`.bin` de 1 MiB y `.json` homónimo, o los dos en un ZIP).
+Comprueba el modelo y SHA-256, conserva la copia y crea una sesión inicial
+con el motor G1. No importa proyectos de otro firmware. Esta ruta es para
+preparación y verificación sin dispositivo; `update` y `resume` requieren G1.
+
+Si hay un solo byte distinto de FF en `0xFF000..0xFFFFF`, Companion guarda
+los 4096 bytes exactos en `/system/factory.bin` (GFP1, clave 34, PackBits).
+También lo hace al actualizar G1. Un conflicto con una copia anterior
+detiene la preparación. El cargador nunca escribe el sector original.
+`/system/recovery.bin` es una vista de sólo lectura de la zona reservada
+de la captura G1; no se copia al espacio de proyectos ni se restaura.
+
+```sh
+./g1-companion system captura.zip
+./g1-companion system captura.zip --extract /system/factory.bin fabrica.bin
+./g1-companion plan firmware.g1update volcado.bin trabajo
+```

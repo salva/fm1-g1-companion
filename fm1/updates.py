@@ -1,5 +1,7 @@
 """G1 Companion: offline migration, full USB update and interrupted-install retry."""
 import argparse
+import io
+import json
 from hashlib import sha256
 import os
 from pathlib import Path
@@ -20,6 +22,9 @@ SECTOR = 4096
 ERASED = b'\xff' * SECTOR
 SNAPSHOT = 'before.zip'
 PACKAGE = 'migration.g1job'
+FACTORY_KEY = 34
+FACTORY = '/system/factory.bin'
+RECOVERY = '/system/recovery.bin'
 # Only this reviewed RAM loader understands the migration receipt and map 4.
 LOADER_SHA256 = 'f5ff86050faead5a90b9725da3fabe262df60ae37fe303db843d65432bf3c3f5'
 
@@ -31,6 +36,56 @@ def require(ok, message):
 
 def word(data, at):
     return struct.unpack_from('<I', data, at)[0]
+
+
+def dump_zip(path):
+    """Keep the original binary and matching m-flasher receipt together."""
+    sidecar = path.with_suffix('.json')
+    require(path.stat().st_size == 1048576 and sidecar.stat().st_size <= 65536,
+            'expected a complete dump and matching JSON receipt')
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as archive:
+        archive.write(path, 'unit.bin')
+        archive.write(sidecar, 'unit.json')
+    return buf.getvalue()
+
+
+def snapshot_data(path):
+    """Only migration planning accepts an external, full m-flasher dump.
+    Never reinterpret a failed G1 manifest as a foreign backup."""
+    if path.suffix == '.bin':
+        path = io.BytesIO(dump_zip(path))
+    with zipfile.ZipFile(path) as archive:
+        names = archive.namelist()
+        if 'manifest.json' not in names:
+            require(len(names) == 2, 'expected a complete FM-1 dump')
+            bins = [n for n in names if n.endswith('.bin')]
+            require(len(bins) == 1, 'expected one flash image')
+            name = bins[0]
+            sidecar = name[:-4]+'.json'
+            require(sidecar in names and archive.getinfo(sidecar).file_size <= 65536 and
+                    archive.getinfo(name).file_size == 1048576, 'invalid FM-1 dump size')
+            meta = json.loads(archive.read(sidecar))
+            flash = archive.read(name)
+            require(isinstance(meta, dict) and meta.get('model') == 'FM-1' and
+                    str(meta.get('tool', '')).startswith('m-flasher ') and
+                    str(meta.get('firmware', '')).startswith('FM-1 ') and
+                    not meta['firmware'].startswith('FM-1 471') and
+                    sha256(flash).hexdigest() == meta.get('sha256'), 'invalid non-G1 backup')
+            return flash, None
+    return sounds.backup(path)
+
+
+def system_files(flash, meta):
+    """Immutable views in a checked snapshot; never expose physical writes."""
+    if meta is not None:
+        yield RECOVERY, flash[0xe0000:0xe5000]
+    factory = flash[0xff000:]
+    if meta is not None and meta['map'] == 4:
+        files = sounds.projects(flash, layout(flash)[0])
+        factory = files.get(FACTORY_KEY, factory)
+    if factory != ERASED:
+        yield FACTORY, factory
 
 
 def layout(flash):
@@ -146,8 +201,51 @@ def panel_pages(mapping, epoch):
         yield seal(p)
 
 
-def compact(old, old_first, first, files, *, original):
-    live = sounds.read_records(old, old_first, 'pages')
+def packbits(data):
+    """GFP1 resource encoding, identical to fs_pack in app/g1fs.h."""
+    out = bytearray()
+    i = lit = 0
+    while i < len(data):
+        run = 1
+        while run < 128 and i+run < len(data) and data[i+run] == data[i]:
+            run += 1
+        if run >= 3:
+            out.extend((127+run, data[i]))
+            i += run
+            lit = 0
+        else:
+            if not lit:
+                out.append(0)
+            out[-lit-1] = lit
+            out.append(data[i])
+            i += 1
+            lit = (lit+1) % 128
+    return out
+
+
+def resource_pages(key, data, epoch):
+    """Publish a new immutable compressed file, with its root last."""
+    require(key in (0, FACTORY_KEY) and 0 < len(data) <= 24576, 'invalid migration resource')
+    root = bytearray(ERASED[:256])
+    parts = (len(data)+1639)//1640
+    for i in range(parts):
+        chunk = data[i*1640:(i+1)*1640]
+        coded = packbits(chunk)
+        epoch += 1
+        struct.pack_into('<QHB', root, 88+11*i, epoch, len(chunk), (len(coded)+231)//232)
+        for j in range(0, len(coded), 232):
+            part = coded[j:j+232]
+            p = bytearray(ERASED[:256])
+            struct.pack_into('<4sBBHQHH', p, 0, b'G1PG', 1, 1, len(part), epoch, j//232, 65535)
+            p[24:24+len(part)] = part
+            yield seal(p)
+    struct.pack_into('<4sBBHQHH', root, 0, b'G1PG', 2, 1, 64+11*parts, epoch+1, 0, key)
+    struct.pack_into('<IIB', root, 24, len(data), crc32(data), parts)
+    yield seal(root)
+
+
+def compact(old, old_first, first, files, *, original, fresh=False):
+    live = b'' if fresh else sounds.read_records(old, old_first, 'pages')
     sectors = [*range(first, 0xe0), *range(0xe5, 0xff)]
     wear, pages, epoch = {}, [], 0
     for i in range(0, len(live), 256):
@@ -157,6 +255,22 @@ def compact(old, old_first, first, files, *, original):
             wear[word(p, 24)] = word(p, 16)
         else:
             pages.append(p)
+    if fresh:
+        cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
+        files[0] = subprocess.check_output([cli, 'factory-work'])
+        pages.extend(resource_pages(0, files[0], epoch))
+        epoch = int.from_bytes(pages[-1][8:16], 'little')
+    factory = original[0xff000:]
+    if factory and factory != ERASED:
+        require(len(factory) == SECTOR, 'short factory sector')
+        require(files.get(FACTORY_KEY, factory) == factory, 'factory archive conflict at key 34')
+        if FACTORY_KEY not in files:
+            files[FACTORY_KEY] = factory
+            pages.extend(resource_pages(FACTORY_KEY, factory, epoch))
+            epoch = int.from_bytes(pages[-1][8:16], 'little')
+        print('G1FS: preserved nonblank factory sector as '+FACTORY)
+    elif fresh:
+        print('G1FS: factory sector erased; no factory file needed')
     if old_first is None and 33 not in files and (mapping := panel(original)):
         files[33] = mapping
         pages.extend(panel_pages(mapping, epoch))
@@ -181,13 +295,13 @@ def compact(old, old_first, first, files, *, original):
 
 
 def prepare(snapshot, update, replace_sounds=False):
-    old, meta = sounds.backup(snapshot)
-    require(meta['source'] == 'G1 USB-MIDI' and meta['protocol'] == 1, 'need a complete G1 USB backup')
+    old, meta = snapshot_data(snapshot)
+    fresh = meta is None
     base, loader, product, first, lib = template(update)
     old_first = None
-    if meta['map'] == 4:
+    if not fresh and meta['map'] == 4:
         old_first, _ = layout(old)
-    if meta['map'] >= 3 and not replace_sounds:
+    if not fresh and meta['map'] >= 3 and not replace_sounds:
         app = bytearray(old[0x4000:pkg.FLASH_SIZE])
         pkg.sfc(app, 0, len(app), 0, pkg.KEY)
         _, previous = library(app)
@@ -196,20 +310,20 @@ def prepare(snapshot, update, replace_sounds=False):
     # Map 2 never owned the extra map 3 sectors. Do not resurrect stale
     # records from them even if their headers happen to be valid GFP1.
     source = old
-    if meta['map'] == 2:
+    if not fresh and meta['map'] == 2:
         source = bytearray(old)
         for s in (*range(0x97, 0xa3), *range(0xc8, 0xe0), *range(0xe5, 0xfc)):
             source[s*4096:(s+1)*4096] = ERASED
-    files = sounds.projects(source, old_first)
+    files = {} if fresh else sounds.projects(source, old_first)
+    flash = bytearray(old)
+    flash[0x4000:first*4096] = base[0x4000:first*4096]
+    for s, sector in compact(source, old_first, first, files, original=old, fresh=fresh).items():
+        flash[s*4096:(s+1)*4096] = sector
     for key, work in files.items():
         if key <= 32:
             require(len(work) >= 12 and work[:4] == b'G1W1' and word(work, 4) in (3344, 3348)
                     and 12+word(work, 4)+word(work, 8) == len(work),
                     f'invalid G1 project {key}')
-    flash = bytearray(old)
-    flash[:first*4096] = base[:first*4096]
-    for s, sector in compact(source, old_first, first, files, original=old).items():
-        flash[s*4096:(s+1)*4096] = sector
     require(sounds.projects(flash, first) == files, 'logical migration verification failed')
     flash[0xe0000:0xe5000] = ERASED*5
     digest = sha256(old + flash).digest()
@@ -237,7 +351,7 @@ def with_library(base, data):
 
 
 def verify(before, raw, after):
-    old, _ = sounds.backup(before)
+    old, _ = snapshot_data(before)
     new, meta = sounds.backup(after)
     first, _ = layout(new)
     expected = raw[1044:1044+1048576]
@@ -277,13 +391,23 @@ def persist(path, data):
 
 
 def run(args):
+    if args.command == 'system':
+        files = dict(system_files(*snapshot_data(args.backup)))
+        if args.extract:
+            name, destination = args.extract
+            require(name in files, 'system file not found')
+            persist(Path(destination), files[name])
+        else:
+            for name, data in files.items():
+                print(f'ro {len(data):5d} {name}')
+        return
     job = args.job.resolve()
     cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
     before, package = job/SNAPSHOT, job/PACKAGE
     if args.command in ('plan', 'update'):
         job.mkdir(mode=0o700, parents=True)
         if args.command == 'plan':
-            persist(before, args.backup.read_bytes())
+            persist(before, dump_zip(args.backup) if args.backup.suffix == '.bin' else args.backup.read_bytes())
         else:
             subprocess.run([cli, 'dump', before], check=True)
         raw = prepare(before, args.firmware, args.replace_sounds)
@@ -300,7 +424,7 @@ def run(args):
     envelope = package.read_bytes()
     raw = envelope[36:]
     require(envelope[:4] == b'G1J4' and sha256(raw).digest() == envelope[4:36], 'damaged migration package')
-    old, _ = sounds.backup(before)
+    old, _ = snapshot_data(before) if args.command == 'verify' else sounds.backup(before)
     image = raw[1044:1044+1048576]
     require(sha256(raw[1044+1048576:]).hexdigest() == LOADER_SHA256 and
             len(image) == 1048576 and image[0xe0000:0xe0004] == b'G1M4' and
@@ -318,6 +442,9 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(prog='g1-companion')
     commands = parser.add_subparsers(dest='command', required=True)
+    system = commands.add_parser('system', help='list or extract read-only system files')
+    system.add_argument('backup', type=Path)
+    system.add_argument('--extract', nargs=2, metavar=('FILE', 'OUTPUT'))
     for name in ('plan', 'update', 'resume', 'verify'):
         sub = commands.add_parser(name)
         if name in ('plan', 'update'):
