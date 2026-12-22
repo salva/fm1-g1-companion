@@ -243,6 +243,12 @@ fn dynamic_first(bytes: &[u8]) -> Result<usize> {
         "Marcador G1K4 inválido"
     );
     if first < 0x50 {
+        ensure!(
+            word(&header, 4) == 0x02000120
+                && header[12..16] == [0x83, 255, 0, 0]
+                && header[44..48] == [0x82, 255, 0, 0],
+            "Entradas JLFS G1K4 inválidas"
+        );
         let start = sdk_end.next_multiple_of(32);
         let area = bytes.get(start..0x93000).context("Falta el volumen GFX1")?;
         ensure!(blank(&bytes[sdk_end..start]), "Relleno SDK no borrado");
@@ -537,6 +543,9 @@ mod tests {
         empty[24..33].fill(0);
         put(&mut bytes, first * 16 + 1, empty);
         let h = &mut bytes[0x4000..0x4040];
+        h[4..8].copy_from_slice(&0x02000120u32.to_le_bytes());
+        h[12..16].copy_from_slice(&[0x83, 255, 0, 0]);
+        h[44..48].copy_from_slice(&[0x82, 255, 0, 0]);
         h[8..12].copy_from_slice(&(0x120 + n as u32 + 383).to_le_bytes());
         h[16..30].copy_from_slice(b"app_area_head\0");
         h[36..40].copy_from_slice(&0x120u32.to_le_bytes());

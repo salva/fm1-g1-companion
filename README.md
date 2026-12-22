@@ -21,6 +21,14 @@ con `plan` o `update` para sustituirlo por una versión editada. Se comprueban
 el programa y sus referencias antes de crear el trabajo. No se puede volver
 a G1D4 con este procedimiento. La edición aún requiere una migración completa.
 
+### Núcleo separado G1K4 (solo simulación)
+
+`plan` acepta una copia G1I4 o G1K4 y una plantilla G1K4 si los 59 recursos
+y el directorio coinciden byte a byte una vez decodificados. Mantiene los
+proyectos y `startup.fs`, salvo edición explícita de este último. Los trabajos
+de simulación usan la cabecera `G1Q4`: `verify` admite la lectura simulada
+y `update` y `resume` rechazan la instalación. No se admite volver a G1I4.
+
 ## Compilar el Companion
 
 Necesitas Rust/Cargo, Python 3, un compilador C, ALSA de desarrollo y

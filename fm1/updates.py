@@ -131,7 +131,8 @@ def layout(flash):
     offset = kernel_offset(app)
     if offset is not None:
         require(size > 8 and first < 0x50, 'invalid G1K4 SDK boundary')
-        require(app[16:30] == b'app_area_head\0' and
+        require(word(app, 4) == 0x02000120 and app[12:16] == b'\x83\xff\0\0' and
+                app[16:30] == b'app_area_head\0' and app[44:48] == b'\x82\xff\0\0' and
                 word(app, 36) == 0x120 and app[48:56] == b'app.bin\0' and
                 word(app, block+4) == 32 and word(app, block+36) == 64 and
                 word(app, block+40) == 655, 'invalid G1K4 SDK entries')

@@ -327,14 +327,15 @@ class Kernel(unittest.TestCase):
                 updates.prepare(None, target)
 
     def test_marker_geometry_and_integrity(self):
-        broken = bytearray(self.kernel)
         pkg = updates.pkg
-        pkg.sfc(broken, 0x4000, 32, 0x4000, pkg.KEY)
-        broken[0x4010] ^= 1
-        struct.pack_into('<H', broken, 0x4000, pkg.crc16(broken[0x4002:0x4020]))
-        pkg.sfc(broken, 0x4000, 32, 0x4000, pkg.KEY)
-        with self.assertRaisesRegex(ValueError, 'SDK entries'):
-            updates.template(self.envelope(broken))
+        for field in (4, 12, 16):
+            broken = bytearray(self.kernel)
+            pkg.sfc(broken, 0x4000, 32, 0x4000, pkg.KEY)
+            broken[0x4000+field] ^= 1
+            struct.pack_into('<H', broken, 0x4000, pkg.crc16(broken[0x4002:0x4020]))
+            pkg.sfc(broken, 0x4000, 32, 0x4000, pkg.KEY)
+            with self.assertRaisesRegex(ValueError, 'SDK entries'):
+                updates.template(self.envelope(broken))
         for image, tag in ((self.kernel, b'G1I4'), (self.init, b'G1K4')):
             with self.assertRaisesRegex(ValueError, 'marker'):
                 updates.template(self.envelope(image, tag))
