@@ -307,9 +307,16 @@ class Kernel(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'incompatible'):
                 updates.prepare(self.before, self.envelope(self.image(volume=changed)))
         target = self.envelope(self.kernel)
-        for kwargs in (dict(replace_sounds=True), dict(startup=Startup.source)):
-            with self.assertRaisesRegex(ValueError, 'replacement'):
-                updates.prepare(self.before, target, **kwargs)
+        with self.assertRaisesRegex(ValueError, 'replacement'):
+            updates.prepare(self.before, target, replace_sounds=True)
+        edited = self.tmp/'edited.fs'
+        edited.write_bytes(self.startup.replace(b'midi-out stems', b''))
+        self.assertNotEqual(edited.read_bytes(), self.startup)
+        raw = updates.prepare(self.before, target, startup=edited)
+        flash = raw[1044:1044+1048576]
+        first, app = updates.layout(flash)
+        self.assertEqual(updates.gfx_tail(app), self.volume)
+        self.assertEqual(sounds.projects(flash, first), {0:self.work, updates.STARTUP:edited.read_bytes()})
         with self.assertRaisesRegex(ValueError, 'missing startup'):
             updates.prepare(self.snapshot(self.init, 'missing', startup=False), target)
         legacy = self.image(kernel=False, marker=b'G1KERN01'+b'xxxx')

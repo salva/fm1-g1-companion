@@ -623,7 +623,7 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
         old_gfx = gfx_tail(app)
     if gfx and lib.kernel:
         require(old_gfx and gfx_profile(app, old_gfx).startup, 'G1K4 requires a G1I4 or G1K4 source')
-        require(not replace_sounds and startup is None, 'G1K4 forbids replacement options')
+        require(not replace_sounds, 'G1K4 forbids sound replacement')
         # Exact decoded equality includes every program, native module, and
         # directory byte. The checked seed is already encoded at the new address.
         require(old_gfx == lib.volume, 'incompatible G1K4 installed volume')
