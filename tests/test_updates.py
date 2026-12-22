@@ -13,7 +13,7 @@ import gfx1
 import sounds
 
 
-def migration_pair():
+def migration_pair(drawers=True):
     """Tiny synthetic programs, real sample geometry and firmware packer."""
     owners = [*sounds.ENGINES, 'moon']
     sources = {o+'/config.json': '{"name":"'+o+'"}' for o in owners}
@@ -44,7 +44,13 @@ def migration_pair():
     sounds.HEADER.pack_into(data, 0, b'G1FS', b'SND2', len(data), len(owners),
                             samples, samples+83276, start, 0)
     struct.pack_into('<I', data, 28, zlib.crc32(data[:28]+data[32:]))
-    return data, gfx1.pack({n: (v, n == 'moon.pi') for n, v in files.items()})
+    return data, gfx1.pack({n: (v, n == 'moon.pi') for n, v in files.items()}, drawers=drawers)
+
+
+def gfx_app(volume):
+    app = bytearray(0x120)+b'G1FSGFX1'+volume
+    struct.pack_into('<I', app, 40, len(app)-0x120)
+    return app
 
 
 class Extents(unittest.TestCase):
@@ -74,21 +80,66 @@ class Extents(unittest.TestCase):
             with self.subTest(flag=flag), self.assertRaises(ValueError):
                 updates.gfx_files(damaged)
 
+    def test_resealed_drawer_suffix(self):
+        _, volume = migration_pair()
+        start = volume.rindex(b'DRW1')
+        for offset in (0, 4, 171, 172, 176, 193, 194, 195, 196, 254, 255):
+            with self.subTest(offset=offset), self.assertRaisesRegex(ValueError, 'drawer'):
+                damaged = bytearray(volume)
+                damaged[start+offset] ^= 1
+                struct.pack_into('<I', damaged, 16, zlib.crc32(damaged[:16]+damaged[20:]))
+                updates.gfx_files(damaged)
+        for damaged in (bytearray(volume[:-4]), bytearray(volume+bytes(4))):
+            struct.pack_into('<I', damaged, 12, len(damaged))
+            struct.pack_into('<I', damaged, 16, zlib.crc32(damaged[:16]+damaged[20:]))
+            with self.assertRaisesRegex(ValueError, 'drawer'):
+                updates.gfx_files(damaged)
+
     def test_placement_and_masked_namespace(self):
         _, volume = migration_pair()
-        app = bytearray(0x120)+b'G1FSGFX1'+volume
-        struct.pack_into('<I', app, 40, len(app)-0x120)
+        app = gfx_app(volume)
         self.assertEqual(updates.gfx_tail(app), volume)
         app.extend(bytes(4))
         struct.pack_into('<I', app, 40, len(app)-0x120)
         self.assertIsNone(updates.gfx_tail(app))
         names = updates.gfx_files(volume)
         updates.check_namespace({0, 33, 34, (1 << 60) | sounds.packed_name('other.js')}, names)
-        with self.assertRaisesRegex(ValueError, 'collision'):
-            updates.check_namespace({(1 << 60) | sounds.packed_name('moon.pi')}, names)
+        for name in ('moon.pi', 'Projects', 'System', 'Samples', 'Sounds', 'COZY', 'MOON'):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'collision'):
+                updates.check_namespace({(1 << 60) | sounds.packed_name(name)}, names)
 
 
 class Migration(unittest.TestCase):
+    def test_drawer_template_and_flat_upgrade(self):
+        flat = gfx_app(migration_pair(drawers=False)[1])
+        tree = gfx_app(migration_pair()[1])
+        image = bytearray(b'\xff'*1048576)
+        work = struct.pack('<4sII', b'G1W1', 3344, 0)+bytes(3344)
+        with patch.object(updates.subprocess, 'check_output', return_value=work):
+            sectors = updates.compact(None, None, 0x6d, {}, original=image, fresh=True, named=True)
+        for s, sector in sectors.items():
+            image[s*4096:(s+1)*4096] = sector
+        loader = bytes(128)
+        raw = updates.pkg.ufw(image[:updates.pkg.FLASH_SIZE], loader, 'FM-1_471000200')
+
+        def template(tag):
+            return Mock(read_bytes=Mock(return_value=tag+updates.sha256(tag+raw).digest()+raw))
+
+        legacy, current = template(b'G1X4'), template(b'G1D4')
+        with (patch.object(updates, 'LOADER_SHA256', updates.sha256(loader).hexdigest()),
+              patch.object(updates, 'layout') as layout,
+              patch.object(updates, 'snapshot_data', return_value=(image, {'map': 4}))):
+            for envelope, app in ((current, flat), (legacy, tree)):
+                layout.return_value = (0x6d, app)
+                with self.assertRaisesRegex(ValueError, 'drawer layout'):
+                    updates.template(envelope)
+            layout.side_effect = [(0x6d, tree), (0x6d, flat)]
+            package = updates.prepare(None, current)
+            self.assertEqual(package[1044+0xe0000:1044+0xe0004], b'G1M4')
+            layout.side_effect = [(0x6d, flat), (0x6d, tree)]
+            with self.assertRaisesRegex(ValueError, 'downgrade'):
+                updates.prepare(None, legacy, replace_sounds=True)
+
     def test_named_upgrade_and_downgrade_guard(self):
         image = bytearray(b'\xff'*1048576)
         files = {}

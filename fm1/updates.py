@@ -39,6 +39,7 @@ SOURCES.update({'moon/display.fs': 'moon.fs', 'moon/extension.c': 'moon.c'})
 GFX_NAMES = sorted([*BANKS, *SOURCES.values(), 'moon.pi', 'transprt.bc', 'buttons.bc',
                     'policy.bc', *(o+ext for o in OWNERS for ext in ('.bc', '.pr'))],
                    key=sounds.packed_name)
+DRAWERS = ('Projects', 'System', 'Samples', 'Sounds', *(o.upper() for o in OWNERS))
 
 
 def require(ok, message):
@@ -175,6 +176,26 @@ def unpackbits(data, size):
     return bytes(out)
 
 
+def drawer_suffix():
+    """Canonical DRW1 tree, in packed directory order, with one-based parents."""
+    instruments = {owner: i for i, owner in enumerate(OWNERS, 5)}
+    names = struct.pack('<21Q', *(sounds.packed_name(n) for n in DRAWERS))
+    parents = bytes(4) + bytes([4])*len(OWNERS)
+    journal = bytes([1, 2, 1])
+    immutable = bytes(3 if n in BANKS else instruments.get(n.partition('.')[0], 2)
+                      for n in GFX_NAMES)
+    data = b'DRW1'+names+parents+journal+immutable
+    return data+bytes(-len(data) % 4)
+
+
+class GfxFiles(dict):
+    """A snapshot has no update envelope; infer its layout from the payload."""
+    def __init__(self, files, suffix):
+        require(not suffix or suffix == drawer_suffix(), 'invalid GFX1 drawer suffix')
+        super().__init__(files)
+        self.drawers = bool(suffix)
+
+
 def gfx_files(data):
     count = len(GFX_NAMES)
     at = 20 + count*GFX_ENTRY.size
@@ -198,7 +219,7 @@ def gfx_files(data):
         require(not any(data[end:at]) and len(logical) == size and crc32(logical) == crc,
                 f'{name}: invalid GFX1 padding, size or CRC')
         files[name] = logical
-    require(at == len(data) and files['mixed.sm'][-4:] == bytes(4) and
+    require(files['mixed.sm'][-4:] == bytes(4) and
             len(files['moon.pi']) <= 2048, 'invalid GFX1 payload')
     for owner in OWNERS:
         record = files[owner+'.pr']
@@ -210,7 +231,7 @@ def gfx_files(data):
                 f'{owner}: invalid GFX1 preset identity or reference')
     require(files['moon.bc'] == sounds.compile_display(files['moon.fs'].decode(), True),
             'GFX1 custom display differs from source')
-    return files
+    return GfxFiles(files, data[at:])
 
 
 def gfx_tail(app):
@@ -291,14 +312,14 @@ def check_snd2(previous, files):
 def check_namespace(files, immutable):
     live = {sounds.packed_name(sounds.default_name(k)) if k < 64 else k & NAME_MASK
             for k in files}
-    for name in immutable:
+    for name in (*immutable, *DRAWERS):
         require(sounds.packed_name(name) not in live, f'GFX1 name collision: {name}')
 
 
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    named = data[:4] in (b'G1N4', b'G1X4')
+    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4')
     require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
             sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
@@ -309,10 +330,12 @@ def template(path):
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
     gfx = gfx_tail(app)
-    if data[:4] == b'G1X4':
+    if data[:4] in (b'G1X4', b'G1D4'):
         require(gfx, 'missing or misplaced GFX1 volume')
-        return flash, loader, product, first, gfx_files(gfx), named
-    require(gfx is None, 'GFX1 requires G1X4')
+        files = gfx_files(gfx)
+        require(files.drawers == (data[:4] == b'G1D4'), 'GFX1 drawer layout mismatch')
+        return flash, loader, product, first, files, named
+    require(gfx is None, 'GFX1 requires G1X4 or G1D4')
     pos, lib = library(app)
     sounds.stock_files(lib)
     require((pos+len(lib)+3) & ~3 == word(app, 40)+0x120, 'unexpected SND2 placement')
@@ -477,7 +500,9 @@ def prepare(snapshot, update, replace_sounds=False):
         old_gfx = gfx_tail(app)
     if old_gfx:
         require(gfx, 'cannot downgrade GFX1 sound library')
-        for name, data in gfx_files(old_gfx).items():
+        previous = gfx_files(old_gfx)
+        require(not previous.drawers or lib.drawers, 'cannot downgrade GFX1 drawers')
+        for name, data in previous.items():
             if name == 'moon.bc' or not name.endswith(('.bc', '.pi')):
                 require(lib[name] == data, f'incompatible GFX1 asset: {name}')
     elif not fresh and meta['map'] >= 3 and (gfx or not replace_sounds):
