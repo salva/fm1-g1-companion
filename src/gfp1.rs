@@ -1,12 +1,22 @@
-//! Read-only G1FS profile 1. Follow app/g1fs.h and the offline preflight:
+//! Read-only G1FS profiles 1 and 2. Follow app/g1fs.h and the offline preflight:
 //! accept torn appends and identical GC copies, never repair pending erases.
 use anyhow::{bail, ensure, Context, Result};
 use crc32fast::{hash, Hasher};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PAYLOAD: usize = 232;
 const MAX_FILE: usize = 24576;
 const VOLUME: u32 = u32::from_le_bytes(*b"GFP1");
+const GFP2: u32 = u32::from_le_bytes(*b"GFP2");
+const CAT: u64 = 0xdc70001cf314043;
+const MAPPED: u64 = 1 << 63;
+const DIRECT: [u64; 5] = [
+    0x35300000415824d, // mixed.sm
+    0x353000013355484, // drums.sm
+    0xc201338f514542,  // buttons.bc
+    0xc2512413381494,  // transprt.bc
+    0xc200064324c3d0,  // policy.bc
+];
 const NAME: u64 = (1 << 60) - 1;
 const COMPRESSED: u64 = 1 << 60;
 
@@ -27,15 +37,24 @@ fn legacy(k: u32) -> u64 {
     name | if k < 48 && k != 33 { COMPRESSED } else { 0 }
 }
 
-fn entry(p: &[u8]) -> Result<u64> {
+fn entry(p: &[u8], c4: bool) -> Result<u64> {
     ensure!(short(p, 16) == 0, "Ordinal de raíz inválido");
     let key = short(p, 18);
-    if key < 64 {
+    if !c4 && key < 64 {
         return Ok(legacy(key as u32));
     }
     let name = id(p, 40);
     ensure!(key == 65535 && name >> 62 == 0, "Nombre GFP1 inválido");
     check_name(name)?;
+    if c4 {
+        if let Some(role) = (0..35).map(legacy).find(|n| n & NAME == name & NAME) {
+            ensure!(name == role, "Atributos de rol GFP2 inválidos");
+        }
+        ensure!(
+            name & NAME != CAT || (name == CAT && p[4] == 2),
+            "Raíz de catálogo inválida"
+        );
+    }
     Ok(name)
 }
 
@@ -62,8 +81,8 @@ fn id(b: &[u8], at: usize) -> u64 {
 fn blank(b: &[u8]) -> bool {
     b.iter().all(|&x| x == 255)
 }
-fn page_crc(page: &[u8]) -> u32 {
-    let mut crc = Hasher::new_with_initial(VOLUME);
+fn page_crc(page: &[u8], seed: u32) -> u32 {
+    let mut crc = Hasher::new_with_initial(seed);
     crc.update(&page[..20]);
     crc.update(&[0; 4]);
     crc.update(&page[24..256]);
@@ -72,16 +91,17 @@ fn page_crc(page: &[u8]) -> u32 {
 
 // Firmware quarantines interrupted first-use headers if the rest
 // of the sector is erased and the programmed prefix matches exactly.
-fn torn_header(sector: &[u8], physical: usize) -> bool {
+fn torn_header(sector: &[u8], physical: usize, seed: u32) -> bool {
     if sector[0] != b'G' || !blank(&sector[28..]) {
         return false;
     }
     let mut expected = [255; 256];
-    expected[..8].copy_from_slice(b"G1FSGFP1");
+    expected[..4].copy_from_slice(b"G1FS");
+    expected[4..8].copy_from_slice(&seed.to_le_bytes());
     expected[8..16].copy_from_slice(&sector[8..16]);
     expected[16..20].fill(0);
     expected[24..28].copy_from_slice(&(physical as u32).to_le_bytes());
-    let crc = page_crc(&expected);
+    let crc = page_crc(&expected, seed);
     expected[20..24].copy_from_slice(&crc.to_le_bytes());
     let prefix = sector
         .iter()
@@ -127,11 +147,11 @@ fn gfx_crc(data: &[u8]) -> u32 {
 
 // Mirror fs_extent_mount: the journal floor must follow a complete mounted
 // volume, not merely a plausible length or a DRW1 string inside a file.
-fn check_extents(data: &[u8]) -> Result<()> {
+fn check_extents(data: &[u8], c4: bool) -> Result<Vec<u64>> {
     ensure!(
         data.len() >= 20
             && data.len() % 4 == 0
-            && data.starts_with(b"G1FSGFX1")
+            && data.starts_with(if c4 { b"G1FSGFX2" } else { b"G1FSGFX1" })
             && word(data, 12) as usize == data.len()
             && word(data, 16) == gfx_crc(data),
         "Cabecera o CRC GFX1 inválido"
@@ -143,17 +163,19 @@ fn check_extents(data: &[u8]) -> Result<()> {
     );
     let mut at = 20 + count * 24;
     let mut names = Vec::with_capacity(count + 21);
+    let reserved = if c4 { 35 } else { 64 };
     for e in data[20..at].chunks_exact(24) {
         let flags = id(e, 0);
         let name = flags & NAME;
         check_name(name)?;
         ensure!(
             flags >> 62 == 1
-                && names.last().is_none_or(|&prev| name > prev)
-                && !(0..64).any(|k| legacy(k) & NAME == name),
-            "Nombre GFX1 inválido"
+                && names.last().is_none_or(|&prev| name > prev & NAME)
+                && (!c4 || name != CAT)
+                && !(0..reserved).any(|k| legacy(k) & NAME == name),
+            "Nombre GFX inválido"
         );
-        names.push(name);
+        names.push(if c4 { flags } else { name });
         let stored = word(e, 12) as usize;
         let size = word(e, 16) as usize;
         ensure!(
@@ -164,7 +186,7 @@ fn check_extents(data: &[u8]) -> Result<()> {
         let mut decoded = Vec::new();
         let logical = if flags & COMPRESSED != 0 {
             // Grow only from actual tokens, never from an untrusted logical size.
-            unpack(payload, &mut decoded, size)?;
+            decode(payload, &mut decoded, size, c4)?;
             &decoded[..]
         } else {
             payload
@@ -181,6 +203,10 @@ fn check_extents(data: &[u8]) -> Result<()> {
         );
     }
     let suffix = &data[at..];
+    if c4 {
+        ensure!(suffix.is_empty(), "Datos sobrantes GFX2");
+        return Ok(names);
+    }
     let used = 192 + count; // 21 names, 21 parents, 3 journal classes, file parents
     ensure!(
         suffix.len() == 4 + used.next_multiple_of(4) && suffix.starts_with(b"DRW1"),
@@ -203,12 +229,12 @@ fn check_extents(data: &[u8]) -> Result<()> {
             && drawers[used..].iter().all(|&b| b == 0),
         "Tabla DRW1 inválida"
     );
-    Ok(())
+    Ok(names)
 }
 
 // The first two 32-byte JLFS entries give the compact application length,
 // independent of which GFP1 sectors have been opened.
-fn dynamic_first(bytes: &[u8]) -> Result<usize> {
+fn dynamic_first(bytes: &[u8]) -> Result<(usize, Option<Vec<u64>>)> {
     let mut header = [0; 64];
     header.copy_from_slice(bytes.get(0x4000..0x4040).context("Falta JLFS")?);
     sdk_map(&mut header, 0x4000);
@@ -238,8 +264,10 @@ fn dynamic_first(bytes: &[u8]) -> Result<usize> {
     let block = (app_end - 8) & !31;
     let mut tail = bytes[block..app_end].to_vec();
     sdk_map(&mut tail, block);
+    let c4 = tail.ends_with(b"G1CAT001");
+    let mut mapped = None;
     ensure!(
-        tail.ends_with(b"G1KERN01") == (first < 0x50),
+        (c4 || tail.ends_with(b"G1KERN01")) == (first < 0x50),
         "Marcador G1K4 inválido"
     );
     if first < 0x50 {
@@ -260,26 +288,12 @@ fn dynamic_first(bytes: &[u8]) -> Result<usize> {
             .context("Longitud GFX1 inválida")?
             .to_vec();
         sdk_map(&mut volume, start);
-        check_extents(&volume)?;
+        let names = check_extents(&volume, c4)?;
+        mapped = c4.then_some(names);
         first = (start + total).div_ceil(4096);
     }
     ensure!((0x50..=0x93).contains(&first), "Inicio GFP1 inválido");
-    Ok(first)
-}
-
-fn sectors(bytes: &[u8], map: u64) -> Result<Vec<usize>> {
-    let original = 0xa3..0xc8;
-    Ok(match map {
-        2 => original.collect(),
-        // Keep logical sector numbers stable for existing reclaim records.
-        3 => original
-            .chain(0x97..0xa3)
-            .chain(0xc8..0xe0)
-            .chain(0xe5..0xfc)
-            .collect(),
-        4 => (dynamic_first(bytes)?..0xe0).chain(0xe5..0xff).collect(),
-        _ => bail!("Mapa G1 no compatible: {map}"),
-    })
+    Ok((first, mapped))
 }
 
 fn unpack(mut coded: &[u8], out: &mut Vec<u8>, end: usize) -> Result<()> {
@@ -304,9 +318,49 @@ fn unpack(mut coded: &[u8], out: &mut Vec<u8>, end: usize) -> Result<()> {
     Ok(())
 }
 
+fn decode(mut coded: &[u8], out: &mut Vec<u8>, end: usize, c4: bool) -> Result<()> {
+    if !c4 {
+        return unpack(coded, out, end);
+    }
+    // History is local to this extent or fragment, even when appending.
+    let start = out.len();
+    let mut flags = 0;
+    while out.len() < end {
+        let (&group, rest) = coded.split_first().context("Faltan indicadores LZSS")?;
+        flags = group;
+        coded = rest;
+        for _ in 0..8 {
+            if flags & 1 == 0 {
+                let (&b, rest) = coded.split_first().context("Literal LZSS incompleto")?;
+                out.push(b);
+                coded = rest;
+            } else {
+                let (pair, rest) = coded.split_at_checked(2).context("Par LZSS incompleto")?;
+                coded = rest;
+                let token = short(pair, 0);
+                let distance = (token & 4095) + 1;
+                let len = (token >> 12) + 3;
+                ensure!(
+                    distance <= 2048 && distance <= out.len() - start && len <= end - out.len(),
+                    "Referencia LZSS inválida"
+                );
+                for _ in 0..len {
+                    out.push(out[out.len() - distance]);
+                }
+            }
+            flags >>= 1;
+            if out.len() == end {
+                break;
+            }
+        }
+    }
+    ensure!(flags == 0 && coded.is_empty(), "Final LZSS inválido");
+    Ok(())
+}
+
 type Fragments<'a> = BTreeMap<u64, Vec<&'a [u8]>>;
 
-fn read_file(flags: u64, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> {
+fn read_file(flags: u64, root: &[u8], fragments: &Fragments, c4: bool) -> Result<Vec<u8>> {
     let parts = usize::from(root[32]);
     let size = word(root, 24) as usize;
     ensure!(
@@ -314,10 +368,19 @@ fn read_file(flags: u64, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> 
         "Raíz GFP1 inválida"
     );
     let mut out = Vec::with_capacity(size);
+    let catalogue = c4 && flags == CAT;
+    ensure!(!catalogue || parts == 13, "Catálogo incompleto");
+    let mut leaves = BTreeSet::new();
     for desc in root[88..].chunks_exact(11).take(parts) {
         let n = short(desc, 8);
         let count = usize::from(desc[10]);
         let end = out.len() + n;
+        if catalogue {
+            ensure!(
+                n == 221 && count == 1 && leaves.insert(id(desc, 0)),
+                "Fragmento de catálogo inválido"
+            );
+        }
         ensure!(
             (1..=1640).contains(&n) && end <= size && (1..=8).contains(&count),
             "Descriptor GFP1 inválido"
@@ -345,7 +408,7 @@ fn read_file(flags: u64, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> 
             coded.extend_from_slice(&page[24..24 + len]);
         }
         if flags & COMPRESSED != 0 {
-            unpack(&coded, &mut out, end)?;
+            decode(&coded, &mut out, end, c4)?;
         } else {
             ensure!(coded.len() == n, "Longitud GFP1 incorrecta");
             out.extend_from_slice(&coded);
@@ -358,13 +421,92 @@ fn read_file(flags: u64, root: &[u8], fragments: &Fragments) -> Result<Vec<u8>> 
     Ok(out)
 }
 
+// Build the exact set of required references, including the absent role
+// bindings. Removing each once checks both uniqueness and completeness.
+fn check_catalogue(data: &[u8], mapped: &[u64], journal: &[u64]) -> Result<()> {
+    ensure!(data.len() == 169 * 17, "Tamaño de catálogo inválido");
+    let mut required = BTreeMap::new();
+    for (i, &entry) in mapped.iter().enumerate() {
+        required.insert(MAPPED | (i as u64 + 1), entry & !NAME);
+    }
+    ensure!(journal.contains(&legacy(0)), "Falta el trabajo GFP2");
+    for entry in (0..35).map(legacy).chain(journal.iter().copied()) {
+        required.insert((entry & NAME) + 1, entry & !NAME);
+    }
+    let mut visible = BTreeSet::new();
+    for (i, row) in data.chunks_exact(17).enumerate() {
+        let entry = id(row, 0);
+        let mut parent = usize::from(row[8]);
+        let reference = id(row, 9);
+        if entry == 0 {
+            ensure!(
+                parent == 0 && reference == 0,
+                "Fila de catálogo vacía inválida"
+            );
+            continue;
+        }
+        check_name(entry)?;
+        let key = entry & NAME;
+        ensure!(
+            key != CAT && visible.insert(key),
+            "Nombre de catálogo reservado o repetido"
+        );
+        if i < 41 {
+            ensure!(
+                entry >> 48 == 0 && reference == 0,
+                "Cajón de catálogo inválido"
+            );
+        } else {
+            ensure!(
+                !DIRECT.contains(&key) || entry & COMPRESSED == 0,
+                "Archivo directo comprimido"
+            );
+            ensure!(
+                required.remove(&reference) == Some(entry & !NAME),
+                "Referencia o atributos de catálogo inválidos"
+            );
+        }
+        let mut depth = 0;
+        while parent != 0 {
+            depth += 1;
+            ensure!(
+                parent <= 41 && depth <= 41,
+                "Padre inválido o ciclo en catálogo"
+            );
+            let at = (parent - 1) * 17;
+            ensure!(id(data, at) != 0, "Cajón padre ausente");
+            parent = usize::from(data[at + 8]);
+        }
+    }
+    ensure!(required.is_empty(), "Catálogo incompleto");
+    Ok(())
+}
+
 /// Return every live, verified file, including shared projects and raw settings/samples.
 pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     ensure!(
         bytes.len() == crate::flash::SIZE,
         "Se esperaba una flash FM-1 de 1 MiB"
     );
-    let sectors = sectors(bytes, map)?;
+    let (first, mapped) = if map == 4 {
+        dynamic_first(bytes)?
+    } else {
+        (0, None)
+    };
+    let c4 = mapped.is_some();
+    let seed = if c4 { GFP2 } else { VOLUME };
+    let original = 0xa3..0xc8;
+    let sectors: Vec<usize> = match map {
+        2 => original.collect(),
+        // Keep logical sector numbers stable for existing reclaim records.
+        3 => original
+            .chain(0x97..0xa3)
+            .chain(0xc8..0xe0)
+            .chain(0xe5..0xfc)
+            .collect(),
+        4 => (first..0xe0).chain(0xe5..0xff).collect(),
+        _ => bail!("Mapa G1 no compatible: {map}"),
+    };
     let mut epochs = vec![0; sectors.len()];
     let mut reclaim: Option<(usize, &[u8])> = None;
     let mut roots: BTreeMap<u64, &[u8]> = BTreeMap::new();
@@ -373,7 +515,7 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     for (s, &physical) in sectors.iter().enumerate() {
         let sector = &bytes[physical * 4096..(physical + 1) * 4096];
         // Map 3 extensions can still contain unrelated panel/radio records.
-        let ours = sector.starts_with(b"G1FSGFP1");
+        let ours = sector.starts_with(b"G1FS") && word(sector, 4) == seed;
         if blank(sector) || (map == 3 && s >= 37 && !ours) {
             continue;
         }
@@ -381,9 +523,12 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
             blank(&sector[3840..]),
             "Página reservada GFP1 ocupada: {physical:#x}"
         );
-        if !ours || word(sector, 24) != physical as u32 || page_crc(sector) != word(sector, 20) {
+        if !ours
+            || word(sector, 24) != physical as u32
+            || page_crc(sector, seed) != word(sector, 20)
+        {
             ensure!(
-                torn_header(sector, physical),
+                torn_header(sector, physical, seed),
                 "Sector GFP1 inválido: {physical:#x}"
             );
             continue;
@@ -392,7 +537,14 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
         epochs[s] = epoch;
         high = high.max(epoch);
         for page in sector[256..3840].chunks_exact(256) {
-            if blank(page) || page_crc(page) != word(page, 20) {
+            if blank(page) {
+                continue;
+            }
+            if page_crc(page, seed) != word(page, 20) {
+                ensure!(
+                    !c4 || page_crc(page, VOLUME) != word(page, 20),
+                    "Página GFP1 en GFP2"
+                );
                 continue; // An interrupted append is not a publication.
             }
             let seq = id(page, 8);
@@ -404,7 +556,7 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
             match page[4] {
                 1 => fragments.entry(seq).or_default().push(page),
                 2 | 3 => {
-                    let key = entry(page)? & NAME;
+                    let key = entry(page, c4)? & NAME;
                     if let Some(&old) = roots.get(&key) {
                         let previous = id(old, 8);
                         ensure!(
@@ -432,7 +584,17 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     let app_slots = (0..35)
         .filter(|&k| roots.contains_key(&(legacy(k) & NAME)))
         .count();
-    ensure!(roots.len() - app_slots <= 29, "Demasiados nombres GFP1");
+    if let Some(entries) = &mapped {
+        ensure!(roots.contains_key(&CAT), "Falta el catálogo GFP2");
+        ensure!(
+            entries.iter().all(|n| !roots.contains_key(&(n & NAME))),
+            "Colisión GFX2/GFP2"
+        );
+    }
+    ensure!(
+        roots.len() - app_slots <= 29 + usize::from(c4),
+        "Demasiados nombres GFP1"
+    );
     if let Some((s, page)) = reclaim {
         let victim = word(page, 24) as usize;
         ensure!(
@@ -443,16 +605,31 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
         );
     }
     let mut live = BTreeMap::new();
+    let mut journal = Vec::new();
+    let mut catalogue = None;
     for (key, root) in roots {
         if root[4] == 2 {
-            let data = read_file(entry(root)?, root, &fragments)
+            let flags = entry(root, c4)?;
+            let data = read_file(flags, root, &fragments, c4)
                 .with_context(|| format!("Archivo GFP1 {key} inválido"))?;
+            if c4 && key == CAT {
+                catalogue = Some(data);
+                continue;
+            }
+            journal.push(flags);
             // Only project-facing API slots are numeric. Validate even files
             // outside that API; never truncate a name to get a slot.
             if let Some(slot) = (0..64).find(|&k| legacy(k) & NAME == key) {
                 live.insert(slot, data);
             }
         }
+    }
+    if let Some(entries) = mapped {
+        check_catalogue(
+            &catalogue.context("Catálogo GFP2 borrado")?,
+            &entries,
+            &journal,
+        )?;
     }
     Ok(live)
 }
@@ -469,7 +646,7 @@ mod tests {
     use super::*;
 
     fn put(bytes: &mut [u8], page: usize, mut data: [u8; 256]) {
-        let crc = page_crc(&data);
+        let crc = page_crc(&data, VOLUME);
         data[20..24].copy_from_slice(&crc.to_le_bytes());
         bytes[256 * page..256 * (page + 1)].copy_from_slice(&data);
     }
@@ -592,10 +769,10 @@ mod tests {
             h[8..16].copy_from_slice(&(n as u64).to_le_bytes());
             h[16..20].fill(0);
             h[24..28].copy_from_slice(&(physical as u32).to_le_bytes());
-            let crc = page_crc(&h);
+            let crc = page_crc(&h, VOLUME);
             h[20..24].copy_from_slice(&crc.to_le_bytes());
             let off = physical * 4096;
-            bytes[off..off+n].copy_from_slice(&h[..n]);
+            bytes[off..off + n].copy_from_slice(&h[..n]);
         }
         assert!(files(&bytes, 4).is_ok());
         bytes[0x51100] = 0;
@@ -611,7 +788,7 @@ mod tests {
             (0x4aa84, 0x44000, 0x93),
         ] {
             let (bytes, start) = kernel(n, total);
-            assert_eq!(dynamic_first(&bytes).unwrap(), first);
+            assert_eq!(dynamic_first(&bytes).unwrap().0, first);
             assert!(files(&bytes, 4).unwrap()[&33].is_empty());
             if n == 0x4aa84 {
                 // fm1pkg_make.sfc vectors; the final marker straddles two blocks.
@@ -754,7 +931,7 @@ mod tests {
         let mut bytes = volume(0xfb);
         for s in [0xf9, 0xfa] {
             let other = volume(s);
-            bytes[s*4096..s*4096+256].copy_from_slice(&other[s*4096..s*4096+256]);
+            bytes[s * 4096..s * 4096 + 256].copy_from_slice(&other[s * 4096..s * 4096 + 256]);
         }
         for i in 0..30 {
             let mut tomb = record(3, 10 + i as u64, 65535, 0);
@@ -771,6 +948,216 @@ mod tests {
     fn packbits_rejects_truncation_overflow_and_underflow() {
         for coded in [&[0x82][..], &[2, 1], &[0x83, 1], &[0x81, 1]] {
             assert!(unpack(coded, &mut Vec::new(), 3).is_err());
+        }
+    }
+
+    #[test]
+    fn c4_lzss_vectors_and_history_boundary() {
+        for (coded, expected) in [
+            (&b"\0\0abc"[..], &b"\0abc"[..]),
+            (b"\x04ab\x01\x30", b"abababab"),
+            (b"\x02x\0\xf0", &[b'x'; 19]),
+        ] {
+            let mut out = Vec::new();
+            decode(coded, &mut out, expected.len(), true).unwrap();
+            assert_eq!(out, expected);
+        }
+        for (coded, size) in [
+            (&b"\x01\0\0"[..], 3),
+            (b"\x80a", 1),
+            (b"\0ab", 1),
+            (b"\x02x\0", 4),
+            (b"\x02x\0\xf0", 18),
+        ] {
+            assert!(decode(coded, &mut vec![1], size + 1, true).is_err());
+        }
+        let mut coded = vec![0; 256 * 9];
+        coded.extend_from_slice(&[2, 1, 255, 7]); // distance 2048
+        decode(&coded, &mut Vec::new(), 2052, true).unwrap();
+        coded[256 * 9 + 2..].copy_from_slice(&[0, 8]);
+        assert!(decode(&coded, &mut Vec::new(), 2052, true).is_err());
+    }
+
+    fn row(data: &mut [u8], index: usize, name: u64, parent: u8, reference: u64) {
+        let r = &mut data[(index - 1) * 17..index * 17];
+        r[..8].copy_from_slice(&name.to_le_bytes());
+        r[8] = parent;
+        r[9..].copy_from_slice(&reference.to_le_bytes());
+    }
+
+    fn directory() -> Vec<u8> {
+        let mut data = vec![0; 13 * 221];
+        row(&mut data, 1, 2, 41, 0);
+        row(&mut data, 41, 3, 0, 0);
+        for k in 0..35 {
+            // Swap visible work and slot 1; only work has a backing file.
+            let visible = if k < 2 { 1 - k } else { k };
+            row(
+                &mut data,
+                42 + k as usize,
+                legacy(visible),
+                1,
+                (legacy(k) & NAME) + 1,
+            );
+        }
+        row(&mut data, 169, (5 << 60) | 4, 41, MAPPED | 1);
+        data
+    }
+
+    #[test]
+    fn c4_graph_requires_every_binding_and_only_live_nonroles() {
+        let mapped = [(5 << 60) | 1];
+        let work = [legacy(0)];
+        let mut data = directory();
+        check_catalogue(&data, &mapped, &work).unwrap();
+        assert!(check_catalogue(&data, &mapped, &[]).is_err());
+        let journal = [legacy(0), NAME];
+        assert!(check_catalogue(&data, &mapped, &journal).is_err());
+        row(&mut data, 120, 5, 0, NAME + 1);
+        check_catalogue(&data, &mapped, &journal).unwrap();
+        assert!(check_catalogue(&data, &mapped, &work).is_err());
+        for (index, name, parent, reference) in [
+            (41, 3, 1, 0),
+            (41, 0, 0, 0),
+            (41, 3, 42, 0),
+            (2, 0, 1, 0),
+            (2, 6, 0, 6),
+            (2, 1 << 48 | 6, 0, 0),
+            (43, 0, 0, 0),
+            (76, 0, 0, 0),
+            (75, legacy(33) | COMPRESSED, 0, legacy(33) + 1),
+            (43, 6, 1, (legacy(1) & NAME) + 1),
+            (119, 6, 0, 0),
+            (119, 6, 0, NAME + 1),
+            (120, CAT, 0, NAME + 1),
+            (120, 4, 0, NAME + 1),
+            (169, 0, 0, 0),
+            (169, mapped[0], 0, MAPPED | 2),
+            (169, mapped[0] ^ COMPRESSED, 0, MAPPED | 1),
+        ] {
+            let mut bad = data.clone();
+            row(&mut bad, index, name, parent, reference);
+            assert!(
+                check_catalogue(&bad, &mapped, &journal).is_err(),
+                "{index} {name:x}"
+            );
+        }
+    }
+
+    fn put2(bytes: &mut [u8], page: usize, mut data: [u8; 256]) {
+        let crc = page_crc(&data, GFP2);
+        data[20..24].copy_from_slice(&crc.to_le_bytes());
+        bytes[256 * page..256 * (page + 1)].copy_from_slice(&data);
+    }
+
+    fn c4_image(data: &[u8]) -> Vec<u8> {
+        let (mut bytes, start) = kernel(0x4aa84, 4096);
+        let end = 0x4120 + 0x4aa84;
+        for (b, (old, new)) in bytes[end - 8..end]
+            .iter_mut()
+            .zip(b"G1KERN01".iter().zip(b"G1CAT001"))
+        {
+            *b ^= old ^ new;
+        }
+        bytes[start..].fill(255);
+        // Independent tests/c4_vectors.py GFX and sector header.
+        let gfx = &mut bytes[start..start + 52];
+        gfx.copy_from_slice(
+            b"G1FSGFX2\x01\0\0\0\x34\0\0\0\x29\x3c\xbb\x99\
+            \x01\0\0\0\0\0\0\x50\x2c\0\0\0\x05\0\0\0\x08\0\0\0\xe8\x0f\x83\x52\
+            \x04ab\x01\x30\0\0\0",
+        );
+        sdk_map(gfx, start);
+        let mut h = [255; 256];
+        h[..28].copy_from_slice(b"G1FSGFP2\x01\0\0\0\0\0\0\0\0\0\0\0\x44\x52\x2d\x5f\x71\0\0\0");
+        bytes[0x71000..0x71100].copy_from_slice(&h);
+        h[24] = 0x72;
+        put2(&mut bytes, 0x720, h);
+        let mut part = record(1, 2, 65535, 5);
+        part[24..29].copy_from_slice(b"\x04ab\x01\x30");
+        put2(&mut bytes, 0x721, part);
+        let mut work = root(3, 65535, b"abababab");
+        work[40..48].copy_from_slice(&legacy(0).to_le_bytes());
+        put2(&mut bytes, 0x722, work);
+        let mut cat = root(17, 65535, data);
+        cat[6] = 64 + 13 * 11;
+        cat[32] = 13;
+        cat[40..48].copy_from_slice(&CAT.to_le_bytes());
+        for (i, chunk) in data.chunks_exact(221).enumerate() {
+            let seq = i as u64 + 4;
+            let mut leaf = record(1, seq, 65535, 221);
+            leaf[24..245].copy_from_slice(chunk);
+            put2(&mut bytes, 0x711 + i, leaf);
+            let at = 88 + 11 * i;
+            cat[at..at + 8].copy_from_slice(&seq.to_le_bytes());
+            cat[at + 8..at + 11].copy_from_slice(&[221, 0, 1]);
+        }
+        put2(&mut bytes, 0x71e, cat);
+        bytes
+    }
+
+    #[test]
+    fn c4_sparse_catalogue_uses_backing_roles_and_rejects_malformed_updates() {
+        let mut data = directory();
+        let bytes = c4_image(&data);
+        assert_eq!(
+            files(&bytes, 4).unwrap(),
+            BTreeMap::from([(0, b"abababab".to_vec())])
+        );
+        row(&mut data, 43, 0, 0, 0);
+        assert!(files(&c4_image(&data), 4).is_err());
+        for page in [0x710, 0x711, 0x71e, 0x721, 0x722] {
+            let mut bad = bytes.clone();
+            bad[page * 256 + 20] ^= 1;
+            assert!(files(&bad, 4).is_err());
+        }
+        for (page, offset, mask) in [
+            (0x71e, 47, 0x10),
+            (0x71e, 28, 1),
+            (0x71e, 99, 1),
+            (0x722, 47, 0x20),
+            (0x722, 28, 1),
+            (0x721, 24, 0x80),
+        ] {
+            let mut bad = bytes.clone();
+            let mut p: [u8; 256] = bad[page * 256..(page + 1) * 256].try_into().unwrap();
+            p[offset] ^= mask;
+            if page == 0x721 {
+                put2(&mut bad, page, p);
+            } else {
+                p[8] = 18;
+                put2(&mut bad, 0x723, p);
+            }
+            assert!(files(&bad, 4).is_err(), "{page:x} {offset}");
+        }
+        let mut bad = bytes.clone();
+        put2(&mut bad, 0x723, record(3, 18, 1, 0));
+        assert!(files(&bad, 4).is_err());
+        let mut deleted = record(3, 18, 65535, 0);
+        deleted[40..48].copy_from_slice(&legacy(1).to_le_bytes());
+        put2(&mut bad, 0x723, deleted);
+        assert!(files(&bad, 4).is_ok());
+        put(&mut bad, 0x723, deleted);
+        assert!(files(&bad, 4).is_err());
+        for (key, valid) in [(CAT, false), (legacy(34), false), (legacy(35), true)] {
+            let mut image = bytes.clone();
+            let gfx = &mut image[0x4f000..0x4f034];
+            sdk_map(gfx, 0x4f000);
+            gfx[20..28].copy_from_slice(&((5 << 60) | (key & NAME)).to_le_bytes());
+            let crc = gfx_crc(gfx);
+            gfx[16..20].copy_from_slice(&crc.to_le_bytes());
+            sdk_map(gfx, 0x4f000);
+            assert_eq!(files(&image, 4).is_ok(), valid);
+        }
+        for pos in [7, 27, 40, 44, 51] {
+            let mut bad = bytes.clone();
+            let gfx = &mut bad[0x4f000..0x4f034];
+            sdk_map(gfx, 0x4f000);
+            gfx[pos] ^= 1;
+            let crc = gfx_crc(gfx);
+            gfx[16..20].copy_from_slice(&crc.to_le_bytes());
+            sdk_map(gfx, 0x4f000);
+            assert!(files(&bad, 4).is_err(), "{pos}");
         }
     }
 }
