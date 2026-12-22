@@ -1,28 +1,14 @@
 use crc32fast::hash;
-use fm1_h1::{
+use g1_core::{
     archive::Image,
-    flash::{Inventory, Song, SIZE},
+    flash::{Song, SIZE},
     music,
 };
 use midly::{MidiMessage, Smf, TrackEventKind};
 use serde_json::{json, Value};
 use std::{fs, io::Read, process::Command};
 
-fn state(b: &mut [u8], offset: usize, seq: u32, tempo: u8) {
-    let h = &mut b[offset..offset + 4096];
-    h.fill(0);
-    h[..4].copy_from_slice(b"X0X0");
-    h[8..12].copy_from_slice(&seq.to_le_bytes());
-    h[12..16].copy_from_slice(&3344u32.to_le_bytes());
-    h[256..261].copy_from_slice(b"H1H1\x09");
-    h[256 + 12] = tempo;
-    let crc = hash(&h[256..256 + 3344]);
-    h[16..20].copy_from_slice(&crc.to_le_bytes());
-    let header = hash(&h[..28]);
-    h[28..32].copy_from_slice(&header.to_le_bytes());
-}
-
-fn record(b: &mut [u8], offset: usize, seq: u32) {
+fn fixture() -> Vec<u8> {
     // Two notes on two layers; SONG plays one layer in each pass.
     let mut body = b"H1LP\x02\0\x04\0\x60\0\0\0".to_vec();
     for (layer, note) in [(1, 60), (2, 67)] {
@@ -37,20 +23,90 @@ fn record(b: &mut [u8], offset: usize, seq: u32) {
     sg[2076] = 1;
     sg[2316..2324].copy_from_slice(&[1, 2, 3, 0, 1, 0, 2, 0]);
     body.extend(sg);
-    let h = &mut b[offset..];
-    h[..4].copy_from_slice(b"H1LR");
-    h[4..8].copy_from_slice(&seq.to_le_bytes());
-    h[8..12].copy_from_slice(&(body.len() as u32).to_le_bytes());
-    h[12..16].copy_from_slice(&hash(&body).to_le_bytes());
-    h[256..256 + body.len()].copy_from_slice(&body);
+    let mut work = b"G1W1".to_vec();
+    work.extend(3344u32.to_le_bytes());
+    work.extend((body.len() as u32).to_le_bytes());
+    work.extend(b"H1H1\x09");
+    work.resize(12 + 3344, 0);
+    work[24] = 120;
+    work.extend(body);
+    work
 }
 
-fn fixture() -> Vec<u8> {
-    let mut b = vec![0xff; SIZE];
-    state(&mut b, 0xfc000, 42, 120);
-    state(&mut b, 0xfd000, 41, 90);
-    record(&mut b, 0xc8000, 1);
-    b
+// Synthetic GFP1: one physical sector, compressed chunks and two independent
+// roots. Project 32 plays faster, so a fallback to work is observable.
+fn image(work: &[u8]) -> Image {
+    use sha2::{Digest, Sha256};
+    let mut bytes = vec![255; SIZE];
+    bytes[..512].fill(42);
+    let mut pages = bytes[0xa3000..0xa3f00].chunks_exact_mut(256);
+    let mut publish = |mut page: [u8; 256]| {
+        page[20..24].fill(0);
+        let mut crc = crc32fast::Hasher::new_with_initial(0x31504647);
+        crc.update(&page);
+        page[20..24].copy_from_slice(&crc.finalize().to_le_bytes());
+        pages.next().unwrap().copy_from_slice(&page);
+    };
+    let mut header = [255; 256];
+    header[..8].copy_from_slice(b"G1FSGFP1");
+    header[8..16].copy_from_slice(&1u64.to_le_bytes());
+    header[16..20].fill(0);
+    header[24..28].copy_from_slice(&0xa3u32.to_le_bytes());
+    publish(header);
+    let mut id = 1u64;
+    let mut record = |kind: u8, key: u16, len: usize| {
+        let mut page = [255; 256];
+        page[..4].copy_from_slice(b"G1PG");
+        page[4] = kind;
+        page[5] = 1;
+        page[6..8].copy_from_slice(&(len as u16).to_le_bytes());
+        id += 1;
+        page[8..16].copy_from_slice(&id.to_le_bytes());
+        page[16..18].fill(0);
+        page[18..20].copy_from_slice(&key.to_le_bytes());
+        page
+    };
+    let mut project = work.to_vec();
+    project[24] = 150;
+    for (key, data) in [(0, work), (32, project.as_slice())] {
+        let mut descriptors = Vec::new();
+        for chunk in data.chunks(1640) {
+            let mut coded = Vec::new();
+            let mut rest = chunk;
+            while let Some(&v) = rest.first() {
+                let n = rest.iter().take(128).take_while(|&&b| b == v).count();
+                coded.extend([0x80 | (n - 1) as u8, v]);
+                rest = &rest[n..];
+            }
+            assert!(coded.len() <= 232);
+            let mut page = record(1, 65535, coded.len());
+            page[24..24 + coded.len()].copy_from_slice(&coded);
+            descriptors.extend_from_slice(&page[8..16]);
+            descriptors.extend((chunk.len() as u16).to_le_bytes());
+            descriptors.push(1);
+            publish(page);
+        }
+        let mut root = record(2, key, 64 + descriptors.len());
+        root[24..28].copy_from_slice(&(data.len() as u32).to_le_bytes());
+        root[28..32].copy_from_slice(&hash(data).to_le_bytes());
+        root[32] = (descriptors.len() / 11) as u8;
+        root[88..88 + descriptors.len()].copy_from_slice(&descriptors);
+        publish(root);
+    }
+    Image {
+        manifest: json!({"schema":1,"source":"G1 USB-MIDI","model":"FM-1","firmware":"G1",
+            "identity":"FM-1_471000200","version":"0.2.0","flash_read":true,
+        "map":2,"protocol":1,"page_size":256,"session":5,"size":SIZE,
+        "crc32":hash(&bytes),"sha256":format!("{:x}",Sha256::digest(&bytes))}),
+        bytes,
+        checked: true,
+    }
+}
+
+fn backup(root: &std::path::Path) {
+    image(&fixture())
+        .import(&mut fs::File::create_new(root.join("a.zip")).unwrap())
+        .unwrap();
 }
 
 #[test]
@@ -69,44 +125,11 @@ fn delivery_counts_masked_attacks_and_exact_pcm_frames() {
 }
 
 #[test]
-fn simulation_checks_protected_boundaries_and_result_without_writes() {
-    use fm1_h1::archive::simulate;
-    use sha2::{Digest, Sha256};
-    let image = |bytes: Vec<u8>| Image {
-        manifest: json!({"sha256":format!("{:x}",Sha256::digest(&bytes)),
-        "source":"G1 USB-MIDI","model":"FM-1","firmware":"G1","version":"0.1.0","identity":"test",
-        "map":1,"protocol":1,"base":"H1@144e131"}),
-        bytes,
-        checked: true,
-    };
-    let current = image(fixture());
-    let mut data = fixture();
-    state(&mut data, 0xfd000, 43, 142);
-    for i in [0xdbfff, 0xde000, 0xdffff] {
-        data[i] ^= 1;
-    }
-    let backup = image(data);
-    let report = simulate(&current, &backup).unwrap();
-    assert_eq!(report["sectores"].as_array().unwrap().len(), 4);
-    assert_eq!(report["antes"]["bpm"], 120);
-    assert_eq!(report["despues"]["bpm"], 142);
-    assert_eq!(current.bytes, fixture());
-    for i in [0xc7fff, 0xdc000, 0xddfff, 0xe0000, 0xfbfff, 0xfe000] {
-        let mut data = backup.bytes.clone();
-        data[i] ^= 1;
-        assert!(simulate(&current, &image(data)).is_err());
-    }
-    let mut other = image(fixture());
-    other.manifest["identity"] = json!("other");
-    assert!(simulate(&current, &other).is_err());
-}
-
-#[test]
 fn standalone_project_replays_original_and_applies_layer_changes() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        Command::new(env!("CARGO_BIN_EXE_g1-core"))
             .args(args)
             .current_dir(root)
             .output()
@@ -120,21 +143,19 @@ fn standalone_project_replays_original_and_applies_layer_changes() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    let mut b = fixture();
-    // Outside application data: must not end up in the project.
-    b[..512].fill(42);
-    fs::write(root.join("a.bin"), &b).unwrap();
-    ok(&["project", "a.bin", "track.json"]);
-    ok(&["export", "a.bin", "before.wav"]);
-    ok(&["export", "a.bin", "before.mid"]);
-    fs::remove_file(root.join("a.bin")).unwrap();
+    backup(root);
+    ok(&["project", "a.zip", "track.json"]);
+    ok(&["export", "a.zip", "before.wav"]);
+    ok(&["export", "a.zip", "before.mid"]);
+    fs::remove_file(root.join("a.zip")).unwrap();
     let read = |path: &str| fs::read(root.join(path)).unwrap();
     let original = read("track.json");
     let mut doc: Value = serde_json::from_slice(&original).unwrap();
     assert_eq!(doc["music"]["arrangement"]["parts"], json!([[1], [2]]));
     assert_eq!(doc["music"]["events"][2]["note"], 67);
-    assert_eq!(doc["h1"]["state"].as_array().unwrap().len(), 3344);
-    assert_eq!(doc["h1"]["record"].as_array().unwrap().len(), 2396);
+    assert_eq!(doc["g1"]["profile"], "G1W1");
+    assert_eq!(doc["g1"]["state"].as_array().unwrap().len(), 3344);
+    assert_eq!(doc["g1"]["record"].as_array().unwrap().len(), 2396);
     assert!(!String::from_utf8_lossy(&original).contains(&"42,".repeat(128)));
     ok(&["export", "track.json", "copy.wav"]);
     ok(&["export", "track.json", "copy.mid"]);
@@ -198,9 +219,9 @@ fn standalone_project_replays_original_and_applies_layer_changes() {
 
 #[test]
 fn project_honors_song_precedence_and_rejects_bad_native_components() {
-    use fm1_h1::project::{convert, RenderInput};
+    use g1_core::project::{convert, RenderInput};
     let mut b = fixture();
-    let base = 0xc8100;
+    let base = 12 + 3344;
     let sg = base + 44;
     b[sg + 4] = 1; // STEP in H1SG, LOOP in H1State
     b[sg + 12] = 61;
@@ -209,15 +230,7 @@ fn project_honors_song_precedence_and_rejects_bad_native_components() {
     b[sg + 2060] = 90;
     b[sg + 2076] = 66;
     b[sg + 2092] = 9;
-    let crc = hash(&b[base..base + 2396]);
-    b[base - 244..base - 240].copy_from_slice(&crc.to_le_bytes());
-    let mut image = Image {
-        bytes: b,
-        manifest: json!({"source":"G1 USB-MIDI","map":2,"base":"H1@144e131"}),
-        checked: true,
-    };
-    assert!(convert(&image).is_err());
-    image.manifest["map"] = json!(1);
+    let image = image(&b);
     let mut doc = convert(&image).unwrap();
     assert_eq!(doc["music"]["layers"][0]["instrument"], "LAVA 9");
     assert_eq!(doc["music"]["layers"][1]["instrument"], "URCHIN 3");
@@ -226,7 +239,7 @@ fn project_honors_song_precedence_and_rejects_bad_native_components() {
     assert_eq!(doc["music"]["mode"], "step");
     let input = RenderInput::build(&doc).unwrap();
     assert_eq!(music::midi(&input.song().unwrap(), true).unwrap().1, 1);
-    doc["h1"]["record"] = json!([72, 49, 76, 80, 2]);
+    doc["g1"]["record"] = json!([72, 49, 76, 80, 2]);
     assert!(RenderInput::build(&doc).is_err());
 }
 
@@ -234,9 +247,9 @@ fn project_honors_song_precedence_and_rejects_bad_native_components() {
 fn step_chords_swing_song_and_non_destructive_mode_switch() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::write(root.join("a.bin"), fixture()).unwrap();
+    backup(root);
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        Command::new(env!("CARGO_BIN_EXE_g1-core"))
             .args(args)
             .current_dir(root)
             .output()
@@ -250,7 +263,7 @@ fn step_chords_swing_song_and_non_destructive_mode_switch() {
             String::from_utf8_lossy(&output.stderr)
         );
     };
-    ok(&["project", "a.bin", "loop.json"]);
+    ok(&["project", "a.zip", "loop.json"]);
     ok(&[
         "sequence",
         "loop.json",
@@ -393,14 +406,10 @@ fn step_chords_swing_song_and_non_destructive_mode_switch() {
 
 #[test]
 fn mixer_remaps_parts_and_arrangement_without_losing_other_layers() {
-    use fm1_h1::project::{convert, RenderInput};
+    use g1_core::project::{convert, RenderInput};
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("song.json");
-    let image = Image {
-        bytes: fixture(),
-        manifest: json!({}),
-        checked: false,
-    };
+    let image = image(&fixture());
     let mut doc = convert(&image).unwrap();
     // Layer 2 did not exist when section 1 was saved. It plays everywhere
     // until the first manual toggle makes its membership explicit.
@@ -459,14 +468,10 @@ fn mixer_remaps_parts_and_arrangement_without_losing_other_layers() {
 
 #[test]
 fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
-    use fm1_h1::project::{convert, RenderInput};
+    use g1_core::project::{convert, RenderInput};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("song.json");
-    let image = Image {
-        bytes: fixture(),
-        manifest: json!({}),
-        checked: false,
-    };
+    let image = image(&fixture());
     let doc = convert(&image).unwrap();
     let save = |v: &Value| fs::write(&path, serde_json::to_vec(v).unwrap()).unwrap();
     let apply = |change: Value| {
@@ -476,12 +481,12 @@ fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
     let added =
         apply(json!({"op":"note","layer":1,"tick":48,"duration":30,"note":60,"velocity":78}))
             .unwrap();
-    assert_eq!(doc["h1"], added["h1"]);
+    assert_eq!(doc["g1"], added["g1"]);
     save(&added);
     let input = RenderInput::open(&path).unwrap();
     assert_eq!(
         input.song().unwrap().song(),
-        Song::parse(&image.bytes).unwrap().song()
+        Song::parse(&fixture()).unwrap().song()
     );
     let notes = input.editor_info().unwrap()["loop_notes"].clone();
     assert_eq!(notes[2]["duration"], 30);
@@ -510,7 +515,7 @@ fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
     }
     assert_eq!(times, [(53, 80), (72, 0)]);
     let wav = dir.path().join("song.wav");
-    assert!(Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+    assert!(Command::new(env!("CARGO_BIN_EXE_g1-core"))
         .arg("export")
         .arg(&path)
         .arg(&wav)
@@ -526,7 +531,7 @@ fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
         music::midi(&RenderInput::build(&removed).unwrap().song().unwrap(), true)
             .unwrap()
             .0,
-        music::midi(&Song::parse(&image.bytes).unwrap(), true)
+        music::midi(&Song::parse(&fixture()).unwrap(), true)
             .unwrap()
             .0
     );
@@ -540,19 +545,13 @@ fn loop_editor_preserves_native_data_and_matches_midi_and_pcm() {
 
 #[test]
 fn odd_meter_step_timing_and_whole_bar_limit() {
-    use fm1_h1::project::{convert, RenderInput};
+    use g1_core::project::{convert, RenderInput};
     let mut b = fixture();
-    let base = 0xc8100;
+    let base = 12 + 3344;
     let sg = base + 44;
     b[sg + 4] = 1;
     b[sg + 6] = 4; // 7/8
-    let crc = hash(&b[base..base + 2396]);
-    b[0xc800c..0xc8010].copy_from_slice(&crc.to_le_bytes());
-    let image = Image {
-        bytes: b,
-        manifest: json!({}),
-        checked: false,
-    };
+    let image = image(&b);
     let mut doc = convert(&image).unwrap();
     doc["music"]["swing"] = json!(100);
     let input = RenderInput::build(&doc).unwrap();
@@ -572,116 +571,6 @@ fn odd_meter_step_timing_and_whole_bar_limit() {
     assert_eq!(info["step_options"]["bars"]["1"], 28);
     assert_eq!(info["step_options"]["grid"]["8"], 56);
     assert_eq!(song.frames(), 44100 * 7);
-}
-
-#[test]
-fn history_never_borrows_current_sound_or_skips_unknown_winner() {
-    let mut b = fixture();
-    record(&mut b, 0xc8b00, 2);
-    record(&mut b, 0xcd000, 3);
-    b[0xcd100] ^= 1;
-    b[0xd2100] = 0;
-    b[0xd7000..0xd7004].copy_from_slice(b"H1LX");
-    b[0xd7008..0xd700c].fill(0);
-    let inventory = Inventory::scan(&b).unwrap().describe();
-    assert_eq!(inventory["registros"][0]["completa"], false);
-    assert_eq!(inventory["registros"][1]["completa"], true);
-    assert_eq!(inventory["incidencias"][0]["estado"], "dañado");
-    assert_eq!(inventory["incidencias"][1]["estado"], "incompleto");
-    assert_eq!(inventory["incidencias"][2]["estado"], "abandonado");
-    let dir = tempfile::tempdir().unwrap();
-    let source = dir.path().join("flash.bin");
-    fs::write(&source, &b).unwrap();
-    let output = dir.path().join("old.zip");
-    let result = Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
-        .arg("songs")
-        .arg("extract")
-        .arg(&source)
-        .arg("c8000")
-        .arg(&output)
-        .output()
-        .unwrap();
-    assert!(result.status.success());
-    let mut zip = zip::ZipArchive::new(fs::File::open(output).unwrap()).unwrap();
-    assert!(zip.by_name("state.h1h1").is_err());
-    assert!(zip.by_name("cancion.wav").is_err());
-    let mut body = Vec::new();
-    zip.by_name("registro.bin")
-        .unwrap()
-        .read_to_end(&mut body)
-        .unwrap();
-    assert_eq!(body, &b[0xc8100..0xc8100 + 2396]);
-    assert_eq!(fs::read(source).unwrap(), b);
-    b[0xc8c04] = 42;
-    let crc = hash(&b[0xc8c00..0xc8c00 + 2396]);
-    b[0xc8b0c..0xc8b10].copy_from_slice(&crc.to_le_bytes());
-    assert!(Song::parse(&b).is_err());
-    let inventory = Inventory::scan(&b).unwrap().describe();
-    assert_eq!(inventory["registros"][1]["vigente"], true);
-    assert_eq!(inventory["registros"][1]["completa"], false);
-}
-
-#[test]
-fn library_rebuilds_and_keeps_multiple_versions() {
-    let dir = tempfile::tempdir().unwrap();
-    let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
-            .arg("library")
-            .args(args)
-            .current_dir(dir.path())
-            .output()
-            .unwrap()
-    };
-    let source = dir.path().join("a.bin");
-    fs::write(&source, fixture()).unwrap();
-    assert!(!run(&["add", "lib", "..", "a.bin"]).status.success());
-    for _ in 0..2 {
-        assert!(run(&["add", "lib", "Tema", "a.bin"]).status.success());
-    }
-    fs::write(&source, vec![255u8; SIZE]).unwrap();
-    assert!(run(&["add", "lib", "Tema", "a.bin"]).status.success());
-    fs::remove_file(source).unwrap();
-    let result = run(&["list", "lib"]);
-    assert!(result.status.success());
-    let list: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
-    assert_eq!(list.len(), 2);
-    assert_eq!(
-        list.iter()
-            .filter(|v| v["contenido"]["capas"][0]["instrumento"] == "COZY 1"
-                && v["contenido"]["duracion_segundos"] == 1.0
-                && v["contenido"].get("registros").is_none())
-            .count(),
-        1
-    );
-    fs::write(
-        dir.path().join(list[0]["archivo"].as_str().unwrap()),
-        b"broken",
-    )
-    .unwrap();
-    let result = run(&["list", "lib"]);
-    assert!(!result.status.success());
-    let list: Vec<serde_json::Value> = serde_json::from_slice(&result.stdout).unwrap();
-    assert!(list[0]["error"].is_string() && list[1]["contenido"].is_object());
-}
-
-#[test]
-fn corrupt_newest_state_and_wrapping_ring() {
-    let mut b = fixture();
-    b[0xfc110] ^= 1;
-    record(&mut b, 0xc8000, u32::MAX);
-    record(&mut b, 0xcd000, 0);
-    record(&mut b, 0xd2000, 1);
-    b[0xd2100] ^= 1;
-    let s = Song::parse(&b).unwrap();
-    assert_eq!(s.bpm(), 90);
-    assert_eq!(s.describe()["registro"]["secuencia"], 0);
-    b[0xcd000..0xcd004].copy_from_slice(b"H1LX");
-    assert_eq!(
-        Song::parse(&b).unwrap().describe()["registro"]["secuencia"],
-        u32::MAX
-    );
-    b[0xc8008..0xc800c].fill(0xff);
-    assert!(Song::parse(&b).is_err());
 }
 
 #[test]
@@ -713,16 +602,36 @@ fn import_extract_and_verify_without_device() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let run = |args: &[&str]| {
-        Command::new(env!("CARGO_BIN_EXE_fm1-h1"))
+        Command::new(env!("CARGO_BIN_EXE_g1-core"))
             .args(args)
             .current_dir(root)
             .output()
             .unwrap()
     };
-    let b = fixture();
-    fs::write(root.join("a.bin"), &b).unwrap();
-    assert!(!run(&["verify", "a.bin"]).status.success());
-    assert!(run(&["import", "a.bin", "image.zip"]).status.success());
+    backup(root);
+    let b = image(&fixture()).bytes;
+    let list = run(&["songs", "list", "a.zip"]);
+    let songs: Value = serde_json::from_slice(&list.stdout).unwrap();
+    assert_eq!(songs["proyectos"][0]["clave"], 0);
+    assert_eq!(songs["proyectos"][1]["clave"], 32);
+    for key in ["1", "33", "0xc8000"] {
+        assert!(!run(&["songs", "extract", "a.zip", key, "bad.zip"])
+            .status
+            .success());
+        assert!(!root.join("bad.zip").exists());
+    }
+    assert!(run(&["songs", "extract", "a.zip", "32", "saved.zip"])
+        .status
+        .success());
+    let mut saved = zip::ZipArchive::new(fs::File::open(root.join("saved.zip")).unwrap()).unwrap();
+    let mut recovered = vec![];
+    saved
+        .by_name("work.g1w1")
+        .unwrap()
+        .read_to_end(&mut recovered)
+        .unwrap();
+    assert_eq!(Song::parse(&recovered).unwrap().bpm(), 150);
+    assert!(run(&["import", "a.zip", "image.zip"]).status.success());
     assert!(run(&["verify", "image.zip"]).status.success());
     assert_eq!(Image::open(&root.join("image.zip")).unwrap().bytes, b);
     let result = run(&["extract", "image.zip", "song.zip"]);
@@ -732,6 +641,19 @@ fn import_extract_and_verify_without_device() {
         String::from_utf8_lossy(&result.stderr)
     );
     let mut z = zip::ZipArchive::new(fs::File::open(root.join("song.zip")).unwrap()).unwrap();
+    let mut names: Vec<_> = z.file_names().collect();
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "SHA256SUMS",
+            "cancion.json",
+            "cancion.mid",
+            "cancion.wav",
+            "loop.mid",
+            "work.g1w1"
+        ]
+    );
     let mut wav = vec![];
     z.by_name("cancion.wav")
         .unwrap()
@@ -740,9 +662,6 @@ fn import_extract_and_verify_without_device() {
     let mut audio = hound::WavReader::new(&wav[..]).unwrap();
     assert_eq!(audio.duration(), 44100);
     assert!(audio.samples::<i32>().any(|s| s.unwrap() != 0));
-    assert!(!run(&["import", "a.bin", "image.zip"]).status.success());
+    assert!(!run(&["import", "a.zip", "image.zip"]).status.success());
     assert_eq!(Image::open(&root.join("image.zip")).unwrap().bytes, b);
-    fs::write(root.join("a.json"), r#"{"model":"FM-1","sha256":"wrong"}"#).unwrap();
-    assert!(!run(&["extract", "a.bin", "bad.zip"]).status.success());
-    assert!(!root.join("bad.zip").exists());
 }

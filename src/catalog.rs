@@ -2,7 +2,7 @@
 //! the authority. All writers serialize on the root directory (Linux).
 use anyhow::{ensure, Context, Result};
 use clap::{Args, Subcommand};
-use fm1_h1::{archive::Image, flash::Song, project::RenderInput};
+use g1_core::{archive::Image, project::RenderInput};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -18,9 +18,6 @@ use tempfile::{tempdir_in, NamedTempFile};
 #[derive(Args)]
 pub struct Source {
     source: PathBuf,
-    /// Sustituir explícitamente el JSON asociado al BIN.
-    #[arg(long)]
-    metadata: Option<PathBuf>,
 }
 
 #[derive(Subcommand)]
@@ -58,7 +55,7 @@ pub enum Action {
         id: String,
         output: PathBuf,
     },
-    /// Incorporar ZIP heredados por ruta y huella, sin borrarlos.
+    /// Incorporar ZIP G1 por ruta y huella, sin borrarlos.
     Migrate {
         root: PathBuf,
         #[arg(long)]
@@ -172,12 +169,11 @@ fn lock(root: &Path, writable: bool) -> Result<File> {
 }
 
 // Work on a private snapshot so a changed source cannot slip in between
-// checking its hash and copying it, nor can a different sidecar be inferred.
+// checking its hash and copying it.
 struct Snapshot {
     stage: tempfile::TempDir,
     image: Option<Image>,
     original: String,
-    metadata: Option<String>,
     fingerprint: String,
     extension: String,
 }
@@ -191,55 +187,24 @@ impl Snapshot {
             .and_then(|x| x.to_str())
             .unwrap_or("");
         ensure!(
-            matches!(ext, "bin" | "zip" | "json"),
-            "Elige BIN, ZIP o proyecto JSON"
-        );
-        ensure!(
-            ext == "bin" || input.metadata.is_none(),
-            "JSON asociado sólo para BIN"
+            matches!(ext, "zip" | "json"),
+            "Elige ZIP G1 o proyecto JSON"
         );
         let copy = stage.path().join(format!("original.{ext}"));
         let bytes = read(&input.source)?;
         write(&copy, &bytes, false)?;
         let original = digest(&bytes);
-        let mut metadata = None;
-        if ext == "bin" {
-            let path = input
-                .metadata
-                .clone()
-                .unwrap_or_else(|| input.source.with_extension("json"));
-            if input.metadata.is_some() || path.try_exists()? {
-                let raw = read(&path)?;
-                validate_size(&raw)?;
-                write(&copy.with_extension("json"), &raw, false)?;
-                metadata = Some(digest(&raw));
-            }
-        }
-        if ext == "zip" {
-            let mut zip = zip::ZipArchive::new(File::open(&copy)?)?;
-            let names: Vec<_> = zip.file_names().map(str::to_owned).collect();
-            for name in names.iter().filter(|n| n.ends_with(".bin")) {
-                let side = format!("{}.json", name.strip_suffix(".bin").unwrap());
-                if names.contains(&side) && !names.iter().any(|n| n == "manifest.json") {
-                    let mut raw = vec![];
-                    zip.by_name(&side)?.take(65537).read_to_end(&mut raw)?;
-                    validate_size(&raw)?;
-                }
-            }
-        }
         let image = if ext == "json" {
             RenderInput::open(&copy)?;
             None
         } else {
             Some(Image::open(&copy)?)
         };
-        let fingerprint =
-            digest(format!("{ext}:{original}:{}", metadata.as_deref().unwrap_or("")).as_bytes());
+        let fingerprint = digest(format!("{ext}:{original}:").as_bytes());
         Ok(Self {
             stage,
             image,
             original,
-            metadata,
             fingerprint,
             extension: ext.into(),
         })
@@ -253,20 +218,11 @@ impl Snapshot {
     }
 }
 
-fn validate_size(raw: &[u8]) -> Result<()> {
-    let m: Value = serde_json::from_slice(raw).context("Metadatos JSON incorrectos")?;
-    if let Some(size) = m.get("size") {
-        ensure!(size == fm1_h1::flash::SIZE, "Tamaño declarado incorrecto");
-    }
-    Ok(())
-}
-
 #[derive(Serialize, Deserialize)]
 struct Record {
     id: String,
     imported: u64,
     original: String,
-    metadata: Option<String>,
     extension: String,
     package: String,
     hash: String,
@@ -298,7 +254,7 @@ fn record(p: &Path) -> Result<Record> {
         p.ends_with(&r.id)
             && valid_id(&r.id)
             && valid_id(&r.hash)
-            && matches!(r.extension.as_str(), "json" | "bin" | "zip"),
+            && matches!(r.extension.as_str(), "json" | "zip"),
         "Registro incompatible"
     );
     Ok(r)
@@ -325,12 +281,6 @@ fn inspect(root: &Path, id: &str) -> Result<Value> {
         digest(&read(&p.join(format!("original.{}", r.extension)))?) == r.original,
         "Original dañado"
     );
-    if let Some(hash) = &r.metadata {
-        ensure!(
-            &digest(&read(&p.join("original.json"))?) == hash,
-            "JSON asociado dañado"
-        );
-    }
     let mut row = json!({"id":id,"archivo":path,"importada":r.imported,"sha256":r.hash,
         "legado":r.legacy,"nombre":labels.name,"colecciones":labels.collections,
         "version":labels.version,"tipo":r.extension,"verificada":now()?});
@@ -350,51 +300,19 @@ fn inspect(root: &Path, id: &str) -> Result<Value> {
             "La imagen no coincide con su contenido archivado"
         );
         let m = &image.manifest;
-        row["origen"] = json!(match m["source"].as_str() {
-            Some("G1 USB-MIDI") => "G1 USB-MIDI",
-            Some("M-Flasher") if m["source_sha256_matched"] == true => "M-Flasher",
-            _ => "Sin referencia externa",
-        });
-        row["captura"] = m
-            .get("saved_unix")
-            .or_else(|| m.get("saved"))
-            .filter(|v| v.is_u64() || v.as_str().is_some_and(|s| s.len() <= 64))
-            .cloned()
-            .unwrap_or_default();
+        row["origen"] = m["source"].clone();
+        row["captura"] = m["saved_unix"].clone();
+        row["mapa"] = m["map"].clone();
         row["alcance"] = json!("Flash completa · 1 MiB");
-        if m["source"] == "G1 USB-MIDI" && (m["map"] != 1 || m["base"] != "H1@144e131") {
-            row["contenido"] =
-                json!({"no_disponible":"Perfil G1 no compatible; se conserva la imagen"});
-            row["musica"] = json!("Incompatible");
-            row["perfil"] = json!("G1 desconocido");
-            return Ok(row);
-        }
-        row["contenido"] = Song::summary(&image.bytes);
-        let inventory = fm1_h1::flash::Inventory::scan(&image.bytes)?.describe();
-        let current = inventory["registros"]
-            .as_array()
-            .and_then(|v| v.iter().find(|r| r["vigente"] == true));
-        row["actual"] = json!(current);
-        row["perfil"] = json!(if row["contenido"]["no_disponible"].is_null() {
-            "H1@144e131"
-        } else {
-            "Indeterminado"
-        });
+        row["contenido"] = image.summary();
         row["musica"] = json!(if row["contenido"]["no_disponible"].is_null() {
             "Vigente"
-        } else if current.is_some_and(|r| r["eventos"].is_number()) {
-            "Parcial"
-        } else if inventory["estado_elegido"].is_number()
-            && inventory["registros"] == json!([])
-            && inventory["incidencias"] == json!([])
-            && inventory["estados"].as_array().is_some_and(|s| s
-                .iter()
-                .any(|e| e["offset"] == inventory["estado_elegido"] && e["formato"] == 9))
-        {
-            "Sin registros de canción"
         } else {
             "Indeterminada"
         });
+    }
+    if row["contenido"]["no_disponible"].is_null() {
+        row["perfil"] = json!("G1W1");
     }
     Ok(row)
 }
@@ -457,7 +375,7 @@ fn commit(
     if dst.try_exists()? {
         let r = record(&dst)?;
         ensure!(
-            r.original == snap.original && r.metadata == snap.metadata && r.legacy == legacy,
+            r.original == snap.original && r.legacy == legacy,
             "Conflicto de reserva"
         );
         let mut row = inspect(root, &id)?;
@@ -497,7 +415,6 @@ fn commit(
         id: id.clone(),
         imported: now()?,
         original: snap.original,
-        metadata: snap.metadata,
         extension: snap.extension,
         package,
         hash,
@@ -555,7 +472,6 @@ fn migrate(root: &Path, confirm: bool) -> Result<Vec<Value>> {
             let result = (|| -> Result<Value> {
                 let input = Source {
                     source: path.clone(),
-                    metadata: None,
                 };
                 let snap = Snapshot::new(&input, &root.join(".fm1"))?;
                 ensure!(
@@ -578,7 +494,7 @@ pub fn run(action: Action) -> Result<()> {
         Action::Preview { input } => {
             let snap = Snapshot::new(&input, &std::env::temp_dir())?;
             json!({"expected":snap.fingerprint,"sha256":snap.hash(),"tipo":snap.extension,
-                "referencia":snap.image.as_ref().map(|i| i.manifest["source_sha256_matched"]==true || i.manifest["source"]=="G1 USB-MIDI")})
+                "referencia":snap.image.as_ref().map(|i| i.checked)})
         }
         Action::Take {
             root,

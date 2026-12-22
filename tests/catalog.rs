@@ -1,10 +1,10 @@
-use fm1_h1::flash::SIZE;
+use g1_core::flash::SIZE;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Path, process::Command};
 
 fn cmd(dir: &Path, args: &[&str]) -> Command {
-    let mut c = Command::new(env!("CARGO_BIN_EXE_fm1-h1"));
+    let mut c = Command::new(env!("CARGO_BIN_EXE_g1-core"));
     c.current_dir(dir).arg("library").args(args);
     c
 }
@@ -26,6 +26,20 @@ fn fails(dir: &Path, args: &[&str]) {
     );
 }
 
+fn backup(p: &Path, name: &str, bytes: &[u8], saved: u64) {
+    let image = g1_core::archive::Image {
+        bytes: bytes.to_vec(),
+        checked: true,
+        manifest: json!({"schema":1,"model":"FM-1","source":"G1 USB-MIDI","firmware":"G1",
+            "identity":"FM-1_471000200","version":"0.2.0","flash_read":true,
+            "map":3,"protocol":1,"page_size":256,"session":1,"size":SIZE,"saved_unix":saved,
+            "sha256":format!("{:x}",Sha256::digest(bytes)),"crc32":crc32fast::hash(bytes)}),
+    };
+    image
+        .import(&mut fs::File::create_new(p.join(name)).unwrap())
+        .unwrap();
+}
+
 #[test]
 fn occasions_and_comparison_survive_rebuild_and_corruption() {
     let tmp = tempfile::tempdir().unwrap();
@@ -33,24 +47,17 @@ fn occasions_and_comparison_survive_rebuild_and_corruption() {
     let bytes = vec![255; SIZE];
     let hash = format!("{:x}", Sha256::digest(&bytes));
     fs::write(p.join("a.bin"), &bytes).unwrap();
-    let a = ok(p, &["take", ".", "Uno", "a.bin"]);
-    assert_eq!(a["origen"], "Sin referencia externa");
-    assert!(a["captura"].is_null());
-    fs::write(p.join("a.json"), b"{}").unwrap();
     fails(p, &["preview", "a.bin"]);
-    fs::write(
-        p.join("other.json"),
-        json!({"model":"FM-1","sha256":hash,"saved":"2026-03-08T10:00:00Z","size":SIZE})
-            .to_string(),
-    )
-    .unwrap();
-    let b = ok(
-        p,
-        &["take", ".", "Uno", "a.bin", "--metadata", "other.json"],
-    );
+    fails(p, &["take", ".", "Uno", "a.bin"]);
+    backup(p, "a.zip", &bytes, 1);
+    backup(p, "b.zip", &bytes, 2);
+    let a = ok(p, &["take", ".", "Uno", "a.zip"]);
+    assert_eq!(a["origen"], "G1 USB-MIDI");
+    assert!(a["contenido"]["no_disponible"].is_string());
+    let b = ok(p, &["take", ".", "Uno", "b.zip"]);
+    assert_eq!(b["captura"], 2);
     assert_ne!(a["id"], b["id"]);
     assert_eq!(b["repetida"], true);
-    assert_eq!(b["captura"], "2026-03-08T10:00:00Z");
     let left = a["archivo"].as_str().unwrap();
     let right = b["archivo"].as_str().unwrap();
     let id = a["id"].as_str().unwrap();
@@ -66,11 +73,11 @@ fn occasions_and_comparison_survive_rebuild_and_corruption() {
     );
     let mut changed = bytes;
     changed[0] = 1;
-    fs::write(p.join("third.bin"), changed).unwrap();
-    let result = ok(p, &["compare", left, right, "--second", "third.bin"]);
+    backup(p, "third.zip", &changed, 3);
+    let result = ok(p, &["compare", left, right, "--second", "third.zip"]);
     assert_eq!(result["identicas"], true);
     assert_eq!(result["segundo_soporte"], false);
-    assert_eq!(ok(p, &["compare", left, "third.bin"])["bytes_distintos"], 1);
+    assert_eq!(ok(p, &["compare", left, "third.zip"])["bytes_distintos"], 1);
     fs::write(p.join(".fm1/index.json"), b"broken").unwrap();
     fs::rename(p.join(left), p.join("moved.zip")).unwrap();
     let rows = ok(p, &["catalog", "."]);
@@ -96,9 +103,9 @@ fn occasions_and_comparison_survive_rebuild_and_corruption() {
 fn migration_resumes_reserved_id_and_requires_move_confirmation() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
-    fs::write(p.join("a.bin"), vec![0; SIZE]).unwrap();
+    backup(p, "a.zip", &vec![0; SIZE], 1);
     for collection in ["One", "Two"] {
-        assert!(cmd(p, &["add", "lib", collection, "a.bin"])
+        assert!(cmd(p, &["add", "lib", collection, "a.zip"])
             .output()
             .unwrap()
             .status
@@ -130,16 +137,17 @@ fn migration_resumes_reserved_id_and_requires_move_confirmation() {
 fn cancellation_stale_preview_and_concurrent_windows() {
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
-    fs::write(p.join("a.bin"), vec![0; SIZE]).unwrap();
-    let preview = ok(p, &["preview", "a.bin"]);
-    fs::write(p.join("a.bin"), vec![1; SIZE]).unwrap();
+    backup(p, "a.zip", &vec![0; SIZE], 1);
+    let preview = ok(p, &["preview", "a.zip"]);
+    fs::remove_file(p.join("a.zip")).unwrap();
+    backup(p, "a.zip", &vec![1; SIZE], 2);
     fails(
         p,
         &[
             "take",
             ".",
             "A",
-            "a.bin",
+            "a.zip",
             "--expected",
             preview["expected"].as_str().unwrap(),
         ],
@@ -149,7 +157,7 @@ fn cancellation_stale_preview_and_concurrent_windows() {
         "take",
         ".",
         "A",
-        "a.bin",
+        "a.zip",
         "--request",
         "unique",
         "--cancel",
@@ -198,8 +206,8 @@ fn read_only_and_write_limit_do_not_publish_incomplete_takes() {
     use std::os::unix::fs::PermissionsExt;
     let tmp = tempfile::tempdir().unwrap();
     let p = tmp.path();
-    fs::write(p.join("a.bin"), vec![1; SIZE]).unwrap();
-    let args = ["take", ".", "A", "a.bin"];
+    backup(p, "a.zip", &vec![1; SIZE], 1);
+    let args = ["take", ".", "A", "a.zip"];
     let a = ok(p, &args);
     let store = p.join(".fm1");
     fs::set_permissions(&store, fs::Permissions::from_mode(0o500)).unwrap();
@@ -213,7 +221,7 @@ fn read_only_and_write_limit_do_not_publish_incomplete_takes() {
     let limited = Command::new("bash")
         .current_dir(p)
         .args(["-c", "trap '' XFSZ; ulimit -f 1; exec \"$@\"", "limited"])
-        .arg(env!("CARGO_BIN_EXE_fm1-h1"))
+        .arg(env!("CARGO_BIN_EXE_g1-core"))
         .arg("library")
         .args(args)
         .output()

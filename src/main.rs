@@ -2,7 +2,7 @@
 mod transfer;
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Parser, Subcommand};
-use fm1_h1::{
+use g1_core::{
     archive::{extract, recover, Image},
     flash::Song,
     music,
@@ -16,7 +16,7 @@ use std::{
 use tempfile::NamedTempFile;
 
 #[derive(Parser)]
-#[command(about = "FM-1 Companion · G1 USB-MIDI y copias de flash H1", version)]
+#[command(about = "G1 Companion · G1 USB-MIDI y copias GFP1", version)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -24,10 +24,6 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Simular en RAM la reposición de datos de usuario entre dos ZIP G1.
-    Simulate { current: PathBuf, backup: PathBuf },
-    /// Simular en RAM una revisión aislada sobre la captura de origen.
-    SimulateSong { current: PathBuf, project: PathBuf },
     #[cfg(feature = "midir")]
     /// Enumerar puertos MIDI con entrada y salida sin transmitir mensajes.
     Ports,
@@ -128,7 +124,7 @@ enum Command {
     },
     /// Conservar la imagen y su manifiesto en un ZIP privado.
     Import { source: PathBuf, output: PathBuf },
-    /// Validar una imagen usando el JSON de M-Flasher o el manifiesto.
+    /// Verificar el manifiesto y la imagen de una copia ZIP G1.
     Verify { source: PathBuf },
     /// Consultar el estado y las partes de la canción vigente.
     Inspect { source: PathBuf },
@@ -144,19 +140,19 @@ enum Command {
     },
     /// Generar un ZIP con registros originales, metadatos, MIDI y WAV.
     Extract { source: PathBuf, output: PathBuf },
-    /// Exportar una vuelta del arreglo a .mid o .wav (motor H1).
+    /// Exportar una vuelta del arreglo a .mid o .wav (motor G1).
     Export { source: PathBuf, output: PathBuf },
-    /// Escuchar la canción con el motor H1 y aplay (Linux).
+    /// Escuchar la canción con el motor G1 y aplay (Linux).
     Play { source: PathBuf },
-    /// Mostrar la licencia del motor H1 y los créditos de las muestras.
+    /// Mostrar la licencia del motor G1 y los créditos de las muestras.
     Credits,
 }
 
 #[derive(Subcommand)]
 enum Songs {
-    /// Mostrar la canción vigente de la captura.
+    /// Enumerar el trabajo vigente y los proyectos guardados en GFP1.
     List { source: PathBuf },
-    /// Guardar un registro por su id hexadecimal o «actual».
+    /// Extraer por clave decimal (0 = actual, 1–32 = proyectos) o «actual».
     Extract {
         source: PathBuf,
         id: String,
@@ -238,8 +234,8 @@ fn library(action: Library) -> Result<()> {
                             && path.file_stem().and_then(|n| n.to_str())
                                 == image.manifest["sha256"].as_str() =>
                     {
+                        row["contenido"] = image.summary();
                         row["origen"] = image.manifest;
-                        row["contenido"] = Song::summary(&image.bytes);
                     }
                     result => {
                         errors += 1;
@@ -366,22 +362,9 @@ fn main() -> Result<()> {
         return library(action);
     }
     let source = match &cli.command {
-        Command::SimulateSong { current, project } => {
-            let report = fm1_h1::archive::simulate_song(
-                &Image::open(current)?,
-                &RenderInput::read(project)?,
-            )?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
-            return Ok(());
-        }
-        Command::Simulate { current, backup } => {
-            let report = fm1_h1::archive::simulate(&Image::open(current)?, &Image::open(backup)?)?;
-            println!("{}", serde_json::to_string_pretty(&report)?);
-            return Ok(());
-        }
         #[cfg(feature = "midir")]
         Command::Ports => {
-            println!("{}", serde_json::to_string(&fm1_h1::g1::Device::ports()?)?);
+            println!("{}", serde_json::to_string(&g1_core::g1::Device::ports()?)?);
             return Ok(());
         }
         Command::Revise { .. }
@@ -391,17 +374,24 @@ fn main() -> Result<()> {
         | Command::Step { .. }
         | Command::Sequence { .. } => unreachable!(),
         #[cfg(all(feature = "midir", target_os = "linux"))]
-        Command::Info { port, recover, exact } => {
-            return transfer::info(port, recover.as_deref(), *exact)
-        }
+        Command::Info {
+            port,
+            recover,
+            exact,
+        } => return transfer::info(port, recover.as_deref(), *exact),
         #[cfg(all(feature = "midir", target_os = "linux"))]
-        Command::Dump { port, output, options } => {
-            return transfer::run(port, output, None, options)
-        }
+        Command::Dump {
+            port,
+            output,
+            options,
+        } => return transfer::run(port, output, None, options),
         #[cfg(all(feature = "midir", target_os = "linux"))]
-        Command::Capture { port, backup, project, options } => {
-            return transfer::run(port, backup, Some(project), options)
-        }
+        Command::Capture {
+            port,
+            backup,
+            project,
+            options,
+        } => return transfer::run(port, backup, Some(project), options),
         #[cfg(all(feature = "midir", not(target_os = "linux")))]
         Command::Info { port } | Command::Dump { port, .. } | Command::Capture { port, .. } => {
             if let Command::Capture { project, .. } = &cli.command {
@@ -410,7 +400,7 @@ fn main() -> Result<()> {
                     "Se necesita un destino .json nuevo"
                 );
             }
-            let mut device = fm1_h1::g1::Device::open(port)?;
+            let mut device = g1_core::g1::Device::open(port)?;
             let info = device.info()?;
             println!("{}", serde_json::to_string_pretty(&info)?);
             if let Command::Dump { output, .. } | Command::Capture { backup: output, .. } =
@@ -450,10 +440,10 @@ fn main() -> Result<()> {
         }
         Command::Credits => {
             println!(
-                "H1 {}\n{}\n{}",
+                "G1 {}\n{}\n{}",
                 music::ENGINE,
-                include_str!("../repos/h1/LICENSE"),
-                include_str!("../repos/h1/docs/SAMPLES.md")
+                include_str!("../../g1/LICENSE"),
+                include_str!("../../g1/docs/SAMPLES.md")
             );
             return Ok(());
         }
@@ -477,29 +467,25 @@ fn main() -> Result<()> {
         Command::Inspect { .. } | Command::Play { .. } | Command::Export { .. }
     ) {
         let input;
-        let image;
+        let work;
         let is_project = source.extension().is_some_and(|e| e == "json");
         let song = if is_project {
             input = RenderInput::open(source)?;
             input.song()?
         } else {
-            image = Image::open(source)?;
-            warn_source(&image);
-            Song::parse(&image.bytes)?
+            work = Image::open(source)?.work()?;
+            Song::parse(&work)?
         };
-        return use_song(&cli.command, &song, is_project);
+        return use_song(&cli.command, &song);
     }
     let image = Image::open(source)?;
-    warn_source(&image);
     match cli.command {
         Command::Save { .. } => unreachable!(),
         Command::Project { output, .. } => save_project(&output, &project::convert(&image)?)?,
         Command::Songs {
             action: Songs::List { .. },
         } => {
-            let mut list = Song::summary(&image.bytes);
-            list["flash_sha256"] = image.manifest["sha256"].clone();
-            println!("{}", serde_json::to_string_pretty(&list)?);
+            println!("{}", serde_json::to_string_pretty(&image.songs()?)?);
         }
         Command::Songs {
             action: Songs::Extract { id, output, .. },
@@ -508,13 +494,7 @@ fn main() -> Result<()> {
                 output.extension().is_some_and(|e| e == "zip"),
                 "Destino esperado: .zip"
             );
-            publish(&output, |file| {
-                let info = recover(&image, &id, file)?;
-                if let Some(reason) = info["limitacion"].as_str() {
-                    eprintln!("Recuperación: {reason}");
-                }
-                Ok(())
-            })?;
+            publish(&output, |file| recover(&image, &id, file).map(|_| ()))?;
         }
         Command::Import { output, .. } => {
             ensure!(
@@ -523,9 +503,7 @@ fn main() -> Result<()> {
             );
             publish(&output, |file| image.import(file))?;
         }
-        Command::Simulate { .. }
-        | Command::SimulateSong { .. }
-        | Command::Revise { .. }
+        Command::Revise { .. }
         | Command::EditorInfo { .. }
         | Command::Credits
         | Command::Step { .. }
@@ -540,10 +518,6 @@ fn main() -> Result<()> {
             unreachable!()
         }
         Command::Verify { .. } => {
-            ensure!(
-                image.checked,
-                "Falta una suma de referencia. Usa import para conservar la imagen"
-            );
             println!("{}", serde_json::to_string_pretty(&image.manifest)?);
         }
         Command::Extract { output, .. } => {
@@ -554,7 +528,7 @@ fn main() -> Result<()> {
             publish(&output, |file| {
                 let info = extract(&image, file)?;
                 println!(
-                    "{} notas MIDI, {} s de audio H1",
+                    "{} notas MIDI, {} s de audio G1",
                     info["notas_midi"], info["audio"]["segundos"]
                 );
                 Ok(())
@@ -564,23 +538,11 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn warn_source(image: &Image) {
-    if image.manifest["source_sha256_matched"] != true && image.manifest["source"] != "G1 USB-MIDI"
-    {
-        eprintln!("Sin SHA-256 de origen: la integridad previa a la importación es desconocida.");
-    }
-}
-
-fn use_song(command: &Command, song: &Song, is_project: bool) -> Result<()> {
+fn use_song(command: &Command, song: &Song) -> Result<()> {
     match command {
-        Command::Inspect { .. } => println!(
-            "{}",
-            serde_json::to_string_pretty(&if is_project {
-                song.musical_info()
-            } else {
-                song.describe()
-            })?
-        ),
+        Command::Inspect { .. } => {
+            println!("{}", serde_json::to_string_pretty(&song.describe())?)
+        }
         Command::Play { .. } => {
             let mut wav = NamedTempFile::new()?;
             music::wav(song, BufWriter::new(wav.as_file_mut()))?;
