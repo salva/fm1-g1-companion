@@ -1,5 +1,6 @@
 """Arrange H1 LAB scores for G1. Offline only; never opens a MIDI port."""
 import argparse
+from html import escape
 import os
 import runpy
 import struct
@@ -294,6 +295,42 @@ def build(lab, output):
     u.persist(output/'songs.txt', ('\n'.join(rows)+'\n').encode())
 
 
+def browser(folder):
+    """Local audition page: the FM-1 itself lists projects by slot."""
+    rows = (folder/'songs.txt').read_text().splitlines()
+    assert len(rows) == 12
+    cards = []
+    for slot, row in enumerate(rows, 2):
+        title, tempo, sounds = map(escape, row[3:].split(' | '))
+        stem = f'{slot-1:02}'
+        cards.append(f'''<article>
+          <strong>{slot:02}</strong><div><h2>{title}</h2><p>{tempo} · {sounds}</p>
+          <audio controls preload="none" src="{stem}.wav"></audio>
+          <a href="{stem}.mid" download="{slot:02}.mid">MIDI</a>
+          <a href="{stem}.g1" download="{slot:02}.g1">G1</a></div></article>''')
+    return '''<!doctype html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 · Winter Sessions</title>
+<style>
+body{background:#101a25;color:#eff8f6;font:16px/1.5 system-ui;max-width:760px;margin:auto;padding:5vw}
+h1{font-size:clamp(2rem,7vw,4rem);line-height:1.05;letter-spacing:-.05em}
+article{display:flex;gap:4%;padding:1.4rem 0;border-top:1px solid #37505b}
+article div{flex:1;min-width:0}strong{font: bold 1.6rem monospace;color:#ffd483}
+h2{font-size:1.2rem;margin:0}p{color:#b4cad3}a,b{color:#87ebce}
+audio{display:block;width:100%;margin-bottom:.5rem}a{margin-right:1rem}
+</style><h1>G1 · Winter Sessions</h1>
+<p>Preview the G1 engine renders here. On the FM-1, stop playback, hold
+<b>EDIT</b>, tap <b>SAVE</b> and release both. Turn <b>SELECT</b> to the number,
+press <b>EDIT</b> twice within three seconds and wait for restart. Press <b>PLAY</b>.</p>
+<p>Loading replaces your working copy. Save any edits first.
+Slot 32 holds your work from before this set was installed.</p>''' + ''.join(cards) + '''
+<script>
+document.addEventListener("play", e => {
+  for (const player of document.querySelectorAll("audio")) if (player !== e.target) player.pause();
+}, true);
+</script></html>'''
+
+
 def plan(snapshot, firmware, folder, job):
     """Keep the live work in place and save a return copy before browsing."""
     data, meta = u.snapshot_data(snapshot)
@@ -309,6 +346,7 @@ def plan(snapshot, firmware, folder, job):
     rows = (folder/'songs.txt').read_text().splitlines()
     index = [f'{i:02} {row[3:]}' for i, row in enumerate(rows, 2)]
     u.persist(job/'slots.txt', ('\n'.join(index)+'\n32 Pre-demo working copy\n').encode())
+    u.persist(folder/'index.html', browser(folder).encode())
     for path in (job, job.parent):
         fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
         try:
