@@ -29,7 +29,7 @@ fn surviving_process_fences_recovery_and_stale_child_cannot_start() {
     let intent: Value = serde_json::from_slice(&prepare.stdout).unwrap();
     let id = intent["job"].as_str().unwrap();
     let dir = root
-        .join(".local/share/fm1-companion/transfers-v1")
+        .join(".local/share/g1-companion/transfers-v1")
         .join(id);
     let state = dir.join("state.json");
     let original = fs::read(&state).unwrap();

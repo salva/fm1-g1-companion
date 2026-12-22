@@ -7,6 +7,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+import zipfile
 from zlib import crc32
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -169,6 +170,11 @@ def prepare(snapshot, update, replace_sounds=False):
         for s in (*range(0x97, 0xa3), *range(0xc8, 0xe0), *range(0xe5, 0xfc)):
             source[s*4096:(s+1)*4096] = ERASED
     files = sounds.projects(source, old_first)
+    for key, work in files.items():
+        if key <= 32:
+            require(len(work) >= 12 and work[:4] == b'G1W1' and word(work, 4) in (3344, 3348)
+                    and 12+word(work, 4)+word(work, 8) == len(work),
+                    f'invalid G1 project {key}')
     flash = bytearray(old)
     flash[:first*4096] = base[:first*4096]
     for s, sector in compact(source, old_first, first, files, original=old).items():
@@ -297,7 +303,8 @@ def main():
         with tempfile.TemporaryDirectory() as temp:
             os.environ['G1_TEMP'] = temp
             run(args)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.CalledProcessError, zipfile.BadZipFile,
+            ImportError, KeyError, struct.error) as error:
         parser.exit(1, f'G1 Companion: {error}\n')
 
 

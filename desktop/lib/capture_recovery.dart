@@ -14,7 +14,7 @@ const _labels = {
 
 Future<List<Json>> captureReports() async {
   final root = Directory(
-    '${Platform.environment['HOME']!}/.local/share/fm1-companion/transfers-v1',
+    '${Platform.environment['HOME']!}/.local/share/g1-companion/transfers-v1',
   );
   final rows = <Json>[];
   if (!await root.exists()) return rows;

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::{fs::File, io::Read, path::Path};
 
-const FORMAT: &str = "fm1-companion/song/1";
+const FORMAT: &str = "g1-companion/song/1";
 pub(crate) const LIMIT: usize = 4 * 1024 * 1024;
 
 // Call only after build: it compares the entire music tree with G1's

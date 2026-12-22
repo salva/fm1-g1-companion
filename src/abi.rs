@@ -415,7 +415,7 @@ mod tests {
             "adsr":[0,0,0,0],"lfo":[0,0,0,0],"fx":[0,0,0,0],"arp":[0,0,0,0],"attenuation":0})
             })
             .collect();
-        let doc = json!({"format":"fm1-companion/song/1",
+        let doc = json!({"format":"g1-companion/song/1",
             "g1":{"profile":"G1W1","state":state,"record":record,"sound_id":null,"sha256":format!("{hash:x}")},
             "music":{"tempo":120,"meter":[4,4],"ppq":96,"swing":0,"tune":0,"mode":"loop",
             "loop_ticks":96,"events":[],"layers_enabled":false,"layers":[],"instruments":instruments,

@@ -67,7 +67,7 @@ struct Job {
 
 fn root() -> Result<PathBuf> {
     let path = PathBuf::from(std::env::var_os("HOME").context("Falta HOME")?)
-        .join(".local/share/fm1-companion/transfers-v1");
+        .join(".local/share/g1-companion/transfers-v1");
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
