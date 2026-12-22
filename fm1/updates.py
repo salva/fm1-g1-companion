@@ -31,6 +31,7 @@ LOADER_SHA256 = 'f5ff86050faead5a90b9725da3fabe262df60ae37fe303db843d65432bf3c3f
 NAME_MASK = (1 << 60) - 1
 INIT_MARKER = b'G1INIT01'
 KERNEL_MARKER = b'G1KERN01'
+CAT_MARKER = b'G1CAT001'
 STARTUP = (1 << 60) | sounds.packed_name('startup.fs')
 GFX_ENTRY = struct.Struct('<QIIII')
 OWNERS = (*sounds.ENGINES, 'moon')
@@ -98,16 +99,26 @@ def system_files(flash, meta):
         yield RECOVERY, flash[0xe0000:0xe5000]
     factory = flash[0xff000:]
     if meta is not None and meta['map'] == 4:
-        files = sounds.projects(flash, layout(flash)[0])
-        factory = files.get(FACTORY_KEY, factory)
+        first, app = layout(flash)
+        if is_catalogue(app):
+            factory = c4.read(flash, first, gfx_profile(app, gfx_tail(app))).roles()[34].data
+            if factory is None:
+                return
+        else:
+            factory = sounds.projects(flash, first).get(FACTORY_KEY, factory)
     if factory != ERASED:
         yield FACTORY, factory
+
+
+def is_catalogue(app):
+    end = 0x120+word(app, 40)
+    return end >= 0x128 and app[end-8:end] == CAT_MARKER
 
 
 def kernel_offset(app):
     """Offset relative to the SDK mapping at 0x4000, never a magic search."""
     end = 0x120+word(app, 40)
-    if end >= 0x128 and app[end-8:end] == KERNEL_MARKER:
+    if end >= 0x128 and app[end-8:end] in (KERNEL_MARKER, CAT_MARKER):
         return (end+1102+31) & ~31
     return None
 
@@ -281,6 +292,9 @@ def gfx_tail(app):
 
 
 def gfx_profile(app, volume):
+    if is_catalogue(app):
+        require(c4 is not None, 'C4 needs the offline Companion tools')
+        return c4.Mapped(volume)
     files = gfx_files(volume)
     pos = 0x120+word(app, 40)-len(volume)
     files.kernel = kernel_offset(app) is not None
@@ -290,8 +304,8 @@ def gfx_profile(app, volume):
     return files
 
 
-def check_startup(source):
-    """Run the firmware parser, then check bindings against the admitted GFX1 profile."""
+def startup_names(source):
+    """Run the firmware parser without assuming physical names are visible."""
     require(0 < len(source) < 1640, 'invalid startup.fs size')
     checker = G1/'tools/check_startup.c'
     with tempfile.TemporaryDirectory(dir=os.getenv('G1_TEMP')) as temp:
@@ -302,7 +316,11 @@ def check_startup(source):
             subprocess.run(['cc', '-O2', checker, '-o', exe], check=True)
         result = subprocess.run([exe], input=source, stdout=subprocess.PIPE)
     require(result.returncode == 0 and len(result.stdout) == 38*8, 'invalid startup.fs')
-    names = struct.unpack('<38Q', result.stdout)
+    return struct.unpack('<38Q', result.stdout)
+
+
+def check_startup(source):
+    names = startup_names(source)
     # gfx1.configure: SYS2 panel order followed by the stock engine table.
     programs = ('transprt', 'buttons', 'policy', *sounds.ENGINES)
     require(names[:19] == tuple(sounds.packed_name(n+'.bc') for n in programs) and
@@ -384,7 +402,7 @@ def check_namespace(files, immutable):
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4', b'G1I4', b'G1K4')
+    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4', b'G1I4', b'G1K4', b'G1C4')
     require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
             sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
@@ -395,6 +413,11 @@ def template(path):
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
     gfx = gfx_tail(app)
+    require(is_catalogue(app) == (data[:4] == b'G1C4'), 'G1C4 marker mismatch')
+    if is_catalogue(app):
+        files = gfx_profile(app, gfx)
+        files.check_seed()
+        return flash, loader, product, first, files, named
     require((kernel_offset(app) is not None) == (data[:4] == b'G1K4'), 'G1K4 marker mismatch')
     if data[:4] in (b'G1X4', b'G1D4', b'G1I4', b'G1K4'):
         require(gfx, 'missing or misplaced GFX1 volume')
@@ -612,7 +635,8 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
     return result
 
 
-def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None, retire=None):
+def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None, retire=None,
+            edits=None):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
@@ -623,6 +647,15 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
     if not fresh and meta['map'] == 4:
         old_first, app = layout(old)
         old_gfx = gfx_tail(app)
+        require(not is_catalogue(app) or (c4 and isinstance(lib, c4.Mapped)), 'cannot downgrade G1C4')
+    if c4 and isinstance(lib, c4.Mapped):
+        require(old_gfx and not replace_sounds, 'G1C4 requires I4/K4/C4 without replacement')
+        previous = gfx_profile(app, old_gfx)
+        require(previous.startup, 'G1C4 requires I4/K4/C4')
+        flash, first, count = c4.migrate(old, old_first, previous, base, lib, startup,
+                                         projects, retire, edits)
+        return receipt(old, flash, first, count, loader, product)
+    require(edits is None, 'edits require G1C4')
     if gfx and lib.kernel:
         require(old_gfx and gfx_profile(app, old_gfx).startup, 'G1K4 requires a G1I4 or G1K4 source')
         require(not replace_sounds, 'G1K4 forbids sound replacement')
@@ -695,11 +728,15 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
                     and 12+word(work, 4)+word(work, 8) == len(work),
                     f'invalid G1 project {key}')
     require(sounds.projects(flash, first) == files, 'logical migration verification failed')
+    return receipt(old, flash, first, len(files), loader, product)
+
+
+def receipt(old, flash, first, count, loader, product):
     flash[0xe0000:0xe5000] = ERASED*5
     digest = sha256(old + flash).digest()
     struct.pack_into('<4sI16s256I', flash, 0xe0000, b'G1M4', 1, b'G4'+digest[:14],
                      *(crc32(old[s:s+4096]) for s in range(0, len(old), 4096)))
-    print(f'G1FS: {(0xe0-first+26)*4} KiB raw from {first*4096:#x}, {len(files)} verified files')
+    print(f'G1FS: {(0xe0-first+26)*4} KiB raw from {first*4096:#x}, {count} verified files')
     return pkg.ufw(flash, loader, product)
 
 
@@ -723,12 +760,17 @@ def with_library(base, data):
 def verify(before, raw, after):
     old, _ = snapshot_data(before)
     new, meta = sounds.backup(after)
-    first, _ = layout(new)
+    first, app = layout(new)
     expected = raw[1044:1044+1048576]
     require(meta['map'] == 4 and old[:0x4000] == new[:0x4000] and old[0xff000:] == new[0xff000:],
             'unexpected flash map, boot or factory contents')
     require(new[0x4000:first*4096] == expected[0x4000:first*4096], 'firmware readback mismatch')
-    require(sounds.projects(new, first) == sounds.projects(expected, first), 'restored files differ')
+    if is_catalogue(app):
+        mapped = gfx_profile(app, gfx_tail(app))
+        require(c4.read(new, first, mapped) == c4.read(expected, first, mapped),
+                'restored catalogue or files differ')
+    else:
+        require(sounds.projects(new, first) == sounds.projects(expected, first), 'restored files differ')
     print('G1 Companion: firmware, sounds, files, boot and factory sector verified')
 
 
@@ -737,7 +779,7 @@ def install(raw, resume):
     # 0x93000, losing every project above that boundary.
     if len(raw) >= 1044+1048576:
         _, app = layout(raw[1044:1044+1048576])
-        require(kernel_offset(app) is None, 'experimental G1K4 jobs are offline only')
+        require(kernel_offset(app) is None, 'experimental G1K4/G1C4 jobs are offline only')
     from fm1_install import Updater, MidoBackend, Progress, product_of, logical_image
     updater = Updater(MidoBackend())
     dev = updater.find()
@@ -777,6 +819,10 @@ def run(args):
         first, app = layout(flash)
         volume = gfx_tail(app)
         require(volume and gfx_profile(app, volume).startup, 'missing G1 startup marker')
+        if is_catalogue(app):
+            tree = c4.read(flash, first, gfx_profile(app, volume))
+            persist(args.output, tree.files()['startup.fs'])
+            return
         files = sounds.projects(flash, first)
         require(STARTUP in files, 'missing startup.fs')
         persist(args.output, files[STARTUP])
@@ -794,15 +840,17 @@ def run(args):
     job = args.job.resolve()
     cli = os.getenv('G1_CLI', str(ROOT/'target/release/g1-core'))
     before, package = job/SNAPSHOT, job/PACKAGE
-    if args.command in ('plan', 'update'):
+    if args.command in ('plan', 'edit', 'update'):
         if args.command == 'update':
-            require(args.firmware.read_bytes()[:4] != b'G1K4', 'experimental G1K4 jobs are offline only')
+            require(args.firmware.read_bytes()[:4] not in (b'G1K4', b'G1C4'),
+                    'experimental G1K4/G1C4 jobs are offline only')
         job.mkdir(mode=0o700, parents=True)
-        if args.command == 'plan':
+        if args.command != 'update':
             persist(before, dump_zip(args.backup) if args.backup.suffix == '.bin' else args.backup.read_bytes())
         else:
             subprocess.run([cli, 'dump', before], check=True)
-        raw = prepare(before, args.firmware, args.replace_sounds, args.startup)
+        edits = c4.batch(args.batch) if args.command == 'edit' else None
+        raw = prepare(before, args.firmware, args.replace_sounds, args.startup, edits=edits)
         persist(package, job_envelope(raw))
         for folder in (job, job.parent):
             fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -811,7 +859,7 @@ def run(args):
             finally:
                 os.close(fd)
         print(f'Recovery directory: {job}', flush=True)
-        if args.command == 'plan':
+        if args.command != 'update':
             return
     envelope = package.read_bytes()
     raw = envelope[36:]
@@ -839,17 +887,23 @@ def main():
     system = commands.add_parser('system', help='list or extract read-only system files')
     system.add_argument('backup', type=Path)
     system.add_argument('--extract', nargs=2, metavar=('FILE', 'OUTPUT'))
-    startup = commands.add_parser('startup', help='extract startup.fs from a G1I4 or G1K4 backup')
+    startup = commands.add_parser('startup', help='extract startup.fs from an I4/K4/C4 backup')
     startup.add_argument('backup', type=Path)
     startup.add_argument('output', type=Path)
-    for name in ('plan', 'update', 'resume', 'verify'):
-        sub = commands.add_parser(name)
-        if name in ('plan', 'update'):
+    for name in ('plan', 'edit', 'update', 'resume', 'verify'):
+        if name == 'edit' and not c4:
+            continue
+        sub = commands.add_parser(name, description=c4.batch.__doc__ if name == 'edit' else None)
+        if name in ('plan', 'edit', 'update'):
             sub.add_argument('firmware', type=Path)
-            if name == 'plan':
+            if name != 'update':
                 sub.add_argument('backup', type=Path)
-            sub.add_argument('--replace-sounds', action='store_true')
-            sub.add_argument('--startup', type=Path, help='install or replace G1I4 startup.fs')
+            if name == 'edit':
+                sub.add_argument('batch', type=Path)
+                sub.set_defaults(replace_sounds=False)
+            else:
+                sub.add_argument('--replace-sounds', action='store_true')
+            sub.add_argument('--startup', type=Path, help='install or replace startup.fs')
         sub.add_argument('job', type=Path)
         if name == 'verify':
             sub.add_argument('after', type=Path)
@@ -863,6 +917,13 @@ def main():
             ImportError, KeyError, struct.error) as error:
         parser.exit(1, f'G1 Companion: {error}\n')
 
+
+if not Path(__file__).with_name('c4.py').is_file():  # legacy desktop distribution
+    c4 = None
+elif __package__:
+    from . import c4
+else:
+    import c4
 
 if __name__ == '__main__':
     main()
