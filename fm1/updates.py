@@ -30,6 +30,7 @@ RECOVERY = '/system/recovery.bin'
 LOADER_SHA256 = 'f5ff86050faead5a90b9725da3fabe262df60ae37fe303db843d65432bf3c3f5'
 NAME_MASK = (1 << 60) - 1
 INIT_MARKER = b'G1INIT01'
+KERNEL_MARKER = b'G1KERN01'
 STARTUP = (1 << 60) | sounds.packed_name('startup.fs')
 GFX_ENTRY = struct.Struct('<QIIII')
 OWNERS = (*sounds.ENGINES, 'moon')
@@ -103,20 +104,44 @@ def system_files(flash, meta):
         yield FACTORY, factory
 
 
+def kernel_offset(app):
+    """Offset relative to the SDK mapping at 0x4000, never a magic search."""
+    end = 0x120+word(app, 40)
+    if end >= 0x128 and app[end-8:end] == KERNEL_MARKER:
+        return (end+1102+31) & ~31
+    return None
+
+
 def layout(flash):
     """Validate the compact JLFS block, including its SDK trailer."""
+    require(len(flash) >= pkg.FLASH_SIZE, 'short SDK flash')
     app = bytearray(flash[0x4000:pkg.FLASH_SIZE])
     pkg.sfc(app, 0, len(app), 0, pkg.KEY)
     size = word(app, 40)
     block = word(app, 8)
     require(0 < size <= pkg.APP_SLOT and not size % 4 and block == 0x120+size+383
             and word(app, 68) == size+0x120 and word(app, 72) == 383
-            and word(app, block+8) == 64+655, 'invalid SDK layout')
+            and block+719 <= len(app) and word(app, block+8) == 64+655, 'invalid SDK layout')
     for pos in (0, 32, 64, block, block+32):
         require(pkg.crc16(app[pos+2:pos+32]) == int.from_bytes(app[pos:pos+2], 'little'),
                 'bad SDK entry')
     require(pkg.crc16(app[32:block]) == int.from_bytes(app[2:4], 'little'), 'bad application CRC')
-    first = (0x4120 + size + 1102 + 4095)//4096
+    end = 0x4120 + size + 1102
+    first = (end+4095)//4096
+    offset = kernel_offset(app)
+    if offset is not None:
+        require(size > 8 and first < 0x50, 'invalid G1K4 SDK boundary')
+        require(word(app, 36) == 0x120 and app[48:56] == b'app.bin\0' and
+                word(app, block+4) == 32 and word(app, block+36) == 64 and
+                word(app, block+40) == 655, 'invalid G1K4 SDK entries')
+        require(flash[end:0x4000+offset] == b'\xff'*(-end % 32), 'invalid G1K4 alignment gap')
+        for start, stop, entry in ((0x120, 0x120+size, 32), (0x120+size, block, 64),
+                                   (block+32, block+719, block), (block+64, block+719, block+32)):
+            require(pkg.crc16(app[start:stop]) == int.from_bytes(app[entry+2:entry+4], 'little'),
+                    'bad G1K4 SDK payload CRC')
+        volume = gfx_tail(app)
+        gfx_profile(app, volume)
+        first = (0x4000+offset+len(volume)+4095)//4096
     require(0x50 <= first <= 0x93, 'invalid filesystem boundary')
     return first, app
 
@@ -237,6 +262,12 @@ def gfx_files(data):
 
 
 def gfx_tail(app):
+    offset = kernel_offset(app)
+    if offset is not None:
+        require(offset+20 <= len(app), 'missing detached GFX1 header')
+        size = word(app, offset+12)
+        require(20 <= size <= len(app)-offset, 'invalid detached GFX1 size')
+        return bytes(app[offset:offset+size])
     # The executable can itself contain the magic as a string literal.
     end = 0x120+word(app, 40)
     pos = app.rfind(b'G1FSGFX1', 0x120, end)
@@ -250,7 +281,9 @@ def gfx_tail(app):
 def gfx_profile(app, volume):
     files = gfx_files(volume)
     pos = 0x120+word(app, 40)-len(volume)
-    files.startup = pos >= 0x128 and app[pos-8:pos] == INIT_MARKER
+    files.kernel = kernel_offset(app) is not None
+    files.volume = volume
+    files.startup = files.kernel or (pos >= 0x128 and app[pos-8:pos] == INIT_MARKER)
     require(not files.startup or files.drawers, 'startup marker requires GFX1 drawers')
     return files
 
@@ -349,7 +382,7 @@ def check_namespace(files, immutable):
 def template(path):
     data = path.read_bytes()
     raw = data[36:]
-    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4', b'G1I4')
+    named = data[:4] in (b'G1N4', b'G1X4', b'G1D4', b'G1I4', b'G1K4')
     require(len(raw) > 1044+pkg.FLASH_SIZE and (named or data[:4] == b'G1U4') and
             sha256(data[:4]+raw if named else raw).digest() == data[4:36], 'damaged G1 update')
     product = ''.join(chr(raw[48*i+47]-i-1) for i in range(20) if raw[48*i+47] != 125)
@@ -360,11 +393,12 @@ def template(path):
             pkg.ufw(flash, loader, product) == raw, 'invalid G1 update package')
     first, app = layout(flash)
     gfx = gfx_tail(app)
-    if data[:4] in (b'G1X4', b'G1D4', b'G1I4'):
+    require((kernel_offset(app) is not None) == (data[:4] == b'G1K4'), 'G1K4 marker mismatch')
+    if data[:4] in (b'G1X4', b'G1D4', b'G1I4', b'G1K4'):
         require(gfx, 'missing or misplaced GFX1 volume')
         files = gfx_profile(app, gfx)
         require(files.drawers == (data[:4] != b'G1X4'), 'GFX1 drawer layout mismatch')
-        require(files.startup == (data[:4] == b'G1I4'), 'GFX1 startup marker mismatch')
+        require(files.startup == (data[:4] in (b'G1I4', b'G1K4')), 'GFX1 startup marker mismatch')
         return flash, loader, product, first, files, named
     require(gfx is None, 'GFX1 requires G1X4, G1D4 or G1I4')
     pos, lib = library(app)
@@ -587,9 +621,17 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
     if not fresh and meta['map'] == 4:
         old_first, app = layout(old)
         old_gfx = gfx_tail(app)
-    if old_gfx:
+    if gfx and lib.kernel:
+        require(old_gfx and gfx_profile(app, old_gfx).startup, 'G1K4 requires a G1I4 or G1K4 source')
+        require(not replace_sounds and startup is None, 'G1K4 forbids replacement options')
+        # Exact decoded equality includes every program, native module, and
+        # directory byte. The checked seed is already encoded at the new address.
+        require(old_gfx == lib.volume, 'incompatible G1K4 installed volume')
+        installed = True
+    elif old_gfx:
         require(gfx, 'cannot downgrade GFX1 sound library')
         previous = gfx_profile(app, old_gfx)
+        require(not previous.kernel, 'cannot downgrade G1K4')
         installed = previous.startup
         require(not installed or lib.startup, 'cannot downgrade GFX1 startup')
         require(not previous.drawers or lib.drawers, 'cannot downgrade GFX1 drawers')
@@ -617,6 +659,9 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
     files = {} if fresh else sounds.projects(source, old_first)
     if gfx:
         check_namespace(files, lib)
+        if lib.kernel:
+            require(old[0xff000:] == ERASED or FACTORY_KEY in files,
+                    'G1K4 cannot implicitly add a factory archive')
     replacement = None
     if gfx and lib.startup:
         if not installed:
@@ -627,7 +672,8 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
                 replacement = f.read(1640)
             check_startup(replacement)
         else:
-            require(STARTUP in files, 'missing startup.fs; supply --startup to repair')
+            require(STARTUP in files, 'missing startup.fs' if lib.kernel else
+                    'missing startup.fs; supply --startup to repair')
             check_startup(files[STARTUP])
     else:
         require(startup is None, '--startup requires G1I4 firmware')
@@ -635,7 +681,7 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
     flash[0x4000:first*4096] = base[0x4000:first*4096]
     if projects or retire:
         require(installed and first == old_first and flash[:first*4096] == old[:first*4096]
-                and replacement is None, 'project import requires the installed G1I4 build')
+                and replacement is None, 'project import requires the installed G1I4 or G1K4 build')
     sectors = compact(source, old_first, first, files, original=old, fresh=fresh,
                       named=named, startup=replacement, preserve_startup=installed and startup is None,
                       projects=projects, retire=retire)
@@ -687,6 +733,9 @@ def verify(before, raw, after):
 def install(raw, resume):
     # Never hand a map-4 image to a classic loader: it would stop at
     # 0x93000, losing every project above that boundary.
+    if len(raw) >= 1044+1048576:
+        _, app = layout(raw[1044:1044+1048576])
+        require(kernel_offset(app) is None, 'experimental G1K4 jobs are offline only')
     from fm1_install import Updater, MidoBackend, Progress, product_of, logical_image
     updater = Updater(MidoBackend())
     dev = updater.find()
@@ -715,7 +764,7 @@ def persist(path, data):
 def run(args):
     if args.command == 'startup':
         flash, meta = snapshot_data(args.backup)
-        require(meta and meta['map'] == 4, 'expected G1I4 backup')
+        require(meta and meta['map'] == 4, 'expected G1I4 or G1K4 backup')
         first, app = layout(flash)
         volume = gfx_tail(app)
         require(volume and gfx_profile(app, volume).startup, 'missing G1 startup marker')
@@ -777,7 +826,7 @@ def main():
     system = commands.add_parser('system', help='list or extract read-only system files')
     system.add_argument('backup', type=Path)
     system.add_argument('--extract', nargs=2, metavar=('FILE', 'OUTPUT'))
-    startup = commands.add_parser('startup', help='extract startup.fs from a G1I4 backup')
+    startup = commands.add_parser('startup', help='extract startup.fs from a G1I4 or G1K4 backup')
     startup.add_argument('backup', type=Path)
     startup.add_argument('output', type=Path)
     for name in ('plan', 'update', 'resume', 'verify'):

@@ -3,7 +3,9 @@ import unittest
 import json
 import struct
 import tempfile
+import zipfile
 import zlib
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch, Mock
 
@@ -202,6 +204,137 @@ class Startup(unittest.TestCase):
             self.assertGreater(int.from_bytes(root(replaced)[8:16], 'little'),
                                int.from_bytes(root(saved)[8:16], 'little'))
             self.assertNotIn(root(saved), replaced)
+
+
+class Kernel(unittest.TestCase):
+    loader = bytes(128)
+    work = struct.pack('<4sII', b'G1W1', 3344, 0)+bytes(3344)
+    startup = Startup.source.read_bytes()+b'\n'
+
+    @classmethod
+    def setUpClass(cls):
+        cls.volume = migration_pair()[1]
+        stack = ExitStack()
+        cls.addClassCleanup(stack.close)
+        stack.enter_context(patch.object(updates, 'LOADER_SHA256', updates.sha256(cls.loader).hexdigest()))
+        cls.tmp = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        cls.init = cls.image(kernel=False)
+        cls.kernel = cls.image()
+        cls.before = cls.snapshot(cls.init, 'init')
+
+    @classmethod
+    def image(cls, kernel=True, size=270008, volume=None, marker=None):
+        """Synthetic JLFS with real entry CRCs and address-dependent mapping."""
+        pkg = updates.pkg
+        volume = cls.volume if volume is None else volume
+        body = bytes(size-8)+(marker or (b'G1KERN01' if kernel else b'G1INIT01'))
+        if not kernel:
+            body += volume
+        cfg = bytes(383)
+        block = 0x120+len(body)+len(cfg)
+        app = bytearray(0x120)+body+cfg
+        app[32:64] = pkg.entry(pkg.crc16(body), 0x120, len(body), 0x82, 255, 0, 'app.bin')
+        app[64:96] = pkg.entry(pkg.crc16(cfg), block-383, 383, 0x82, 255, 0, 'cfg_tool.bin')
+        app[:32] = pkg.entry(pkg.crc16(app[32:]), 0x02000120, block, 0x83, 255, 0, 'app_area_head')
+        eq = pkg.entry(0, 64, 655, 0x82, 255, 1, 'eq_cfg_hw.bin')+bytes(655)
+        app += pkg.entry(pkg.crc16(eq), 32, 719, 0x83, 255, 1, 'cfg')+eq
+        pkg.sfc(app, 0, len(app), 0, pkg.KEY)
+        if kernel:
+            app += b'\xff'*(-len(app) % 32)
+            offset = len(app)
+            app += volume
+            pkg.sfc(app, offset, len(volume), 0, pkg.KEY)
+        return (bytes(0x4000)+app).ljust(pkg.FLASH_SIZE, b'\xff')
+
+    @classmethod
+    def envelope(cls, image, tag=b'G1K4'):
+        raw = updates.pkg.ufw(image, cls.loader, 'FM-1_471000200')
+        return Mock(read_bytes=Mock(return_value=tag+updates.sha256(tag+raw).digest()+raw))
+
+    @classmethod
+    def snapshot(cls, image, name, startup=True):
+        if len(image) < 1048576:
+            first = updates.layout(image)[0]
+            image = bytearray(image.ljust(1048576, b'\xff'))
+            with patch.object(updates.subprocess, 'check_output', return_value=cls.work):
+                sectors = updates.compact(None, None, first, {}, original=image, fresh=True,
+                                          named=True, startup=cls.startup if startup else None)
+            for s, sector in sectors.items():
+                image[s*4096:(s+1)*4096] = sector
+        meta = dict(model='FM-1', firmware='G1', map=4, identity='FM-1_471000200', protocol=1,
+                    source='G1 USB-MIDI', page_size=256, size=len(image), flash_read=True,
+                    sha256=updates.sha256(image).hexdigest(), crc32=zlib.crc32(image))
+        manifest = json.dumps(meta).encode()
+        path = cls.tmp/(name+'.zip')
+        with zipfile.ZipFile(path, 'w') as archive:
+            archive.writestr('flash.bin', image)
+            archive.writestr('manifest.json', manifest)
+            archive.writestr('manifest.sha256', updates.sha256(manifest).hexdigest())
+        return path
+
+    def test_move_reinstall_projects_and_verify(self):
+        before = self.before
+        files = {0: self.work, updates.STARTUP: self.startup}
+        moved = self.image(size=278712)
+        for i, image in enumerate((self.kernel, moved, moved)):
+            raw = updates.prepare(before, self.envelope(image), projects={7: self.work} if i == 2 else None)
+            flash = raw[1044:1044+1048576]
+            first, app = updates.layout(flash)
+            offset = (0x4120+updates.word(app, 40)+1102+31) & ~31
+            self.assertEqual(first, (offset+len(self.volume)+4095)//4096)
+            self.assertEqual(updates.gfx_tail(app), self.volume)
+            if i == 2:
+                files[7] = self.work
+            self.assertEqual(sounds.projects(flash, first), files)
+            after = self.snapshot(flash, str(i))
+            updates.verify(before, raw, after)
+            before = after
+        output = self.tmp/'startup.fs'
+        updates.run(Mock(command='startup', backup=after, output=output))
+        self.assertEqual(output.read_bytes(), self.startup)
+        with self.assertRaisesRegex(ValueError, 'offline'):
+            updates.install(raw, True)
+        with self.assertRaisesRegex(ValueError, 'downgrade'):
+            updates.prepare(after, self.envelope(self.init, b'G1I4'), replace_sounds=True)
+        with self.assertRaisesRegex(ValueError, 'project import'):
+            updates.prepare(after, self.envelope(self.kernel), projects={8: self.work})
+
+    def test_exact_volume_and_source_gate(self):
+        for name in ('moon.pi', 'policy.bc'):
+            files = updates.gfx_files(self.volume)
+            files[name] += b'!'
+            changed = gfx1.pack({n: (v, n == 'moon.pi') for n, v in files.items()}, drawers=True)
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, 'incompatible'):
+                updates.prepare(self.before, self.envelope(self.image(volume=changed)))
+        target = self.envelope(self.kernel)
+        for kwargs in (dict(replace_sounds=True), dict(startup=Startup.source)):
+            with self.assertRaisesRegex(ValueError, 'replacement'):
+                updates.prepare(self.before, target, **kwargs)
+        with self.assertRaisesRegex(ValueError, 'missing startup'):
+            updates.prepare(self.snapshot(self.init, 'missing', startup=False), target)
+        legacy = self.image(kernel=False, marker=b'G1KERN01'+b'xxxx')
+        with self.assertRaisesRegex(ValueError, 'requires a G1I4'):
+            updates.prepare(self.snapshot(legacy, 'legacy'), target)
+        with patch.object(updates, 'snapshot_data', return_value=(bytes(1048576), None)):
+            with self.assertRaisesRegex(ValueError, 'requires a G1I4'):
+                updates.prepare(None, target)
+
+    def test_marker_geometry_and_integrity(self):
+        for image, tag in ((self.kernel, b'G1I4'), (self.init, b'G1K4')):
+            with self.assertRaisesRegex(ValueError, 'marker'):
+                updates.template(self.envelope(image, tag))
+        end = 0x4120+270008+1102
+        offset = (end+31) & ~31
+        for pos in (end-1, end, offset, offset+15, offset+len(self.volume)-1):
+            damaged = bytearray(self.kernel)
+            damaged[pos] ^= 128
+            with self.subTest(pos=pos), self.assertRaises(ValueError):
+                updates.layout(damaged)
+        # 305812 gives SDK end 0x4f002: rounding up reaches legacy sector 0x50.
+        for kwargs in (dict(size=305812), dict(size=180000), dict(marker=b'G1KERN01xxxx'),
+                       dict(volume=migration_pair(drawers=False)[1])):
+            with self.subTest(case=next(iter(kwargs)), size=kwargs.get('size')), self.assertRaises(ValueError):
+                updates.layout(self.image(**kwargs))
 
 
 class Migration(unittest.TestCase):
