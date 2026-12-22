@@ -24,6 +24,7 @@ ROLES = {u.sounds.default_name(k): k for k in range(35)}
 RESERVED = set(ROLES) | {CAT}
 PANEL = ('transprt.bc', 'buttons.bc', 'policy.bc')
 RAW = set(PANEL) | set(u.BANKS)
+CONTROL = 'projects.bc'
 
 
 def text(key):
@@ -38,8 +39,9 @@ class Mapped(dict):
     """Verified logical bytes keyed by physical GFX2 name in extent order."""
     startup = kernel = True
 
-    def __init__(self, volume):
+    def __init__(self, volume, *, control=False):
         import catalogue
+        self.control = control
         self.volume = volume
         self.flags = {}
         require(len(volume) >= 20 and volume[:8] == b'G1FSGFX2', 'missing GFX2')
@@ -129,6 +131,10 @@ def check_project(data, slot):
 
 
 class Tree(dict):
+    def __init__(self, rows=(), *, control=None):
+        super().__init__(rows)
+        self.control = getattr(rows, 'control', False) if control is None else control
+
     def files(self):
         return {r.name: r.data for r in self.values() if r.data is not None}
 
@@ -200,7 +206,15 @@ class Tree(dict):
         visible = {r.name: r for r in self.values() if r.data is not None}
         startup = visible.get('startup.fs')
         require(startup and not startup.flags & (MAP|EXEC), 'missing or invalid startup.fs')
-        names = [text(k) for k in u.startup_names(startup.data)]
+        if self.control:
+            row = next((r for r in visible.values() if r.backing == CONTROL), None)
+            require(row and row.flags == MAP, 'missing or non-raw Control program')
+            bindings = u.startup_names(startup.data, control=True, program=row.data)
+            require(text(bindings[-1]) == row.name, 'invalid visible Control binding')
+            bindings = bindings[:-1]
+        else:
+            bindings = u.startup_names(startup.data)
+        names = [text(k) for k in bindings]
 
         def asset(name, original=None, *, raw=False, executable=False):
             r = visible.get(name)
@@ -241,7 +255,7 @@ def decode(mapped, journal):
     journal = journal.copy()
     flags, data = journal.pop(CAT, (None, None))
     require(flags == 0 and len(data) == 169*ROW.size, 'invalid internal catalogue')
-    tree = Tree()
+    tree = Tree(control=mapped.control)
     keys = list(mapped)
     for i, (entry, parent, ref) in enumerate(ROW.iter_unpack(data), 1):
         if not (entry or parent or ref):
@@ -279,7 +293,7 @@ def read(flash, first=None, mapped=None, *, seed=None):
     if mapped is None:
         first, app = u.layout(flash)
         require(u.is_catalogue(app), 'expected G1C4 flash')
-        mapped = Mapped(u.gfx_tail(app))
+        mapped = u.gfx_profile(app, u.gfx_tail(app))
     tree = decode(mapped, records(flash, first, True))
     tree.dependencies(seed)
     # The boot sink consumes exactly one fragment. The files export alone
@@ -370,6 +384,8 @@ def edit(tree, operations):
         else:
             i = result.find(name)
             row = result[i]
+            require(not (result.control and row.backing == CONTROL and kind in ('replace', 'delete')),
+                    'Control program requires --control-source')
             if kind == 'rename':
                 require(isinstance(op.get('to'), str), 'missing new name')
                 result[i] = replace(row, name=op['to'])
@@ -467,7 +483,7 @@ def history(old, first, catalogue):
 def repack(old, old_first, catalogue, base, tree):
     from catalogue import pack
     files = {r.backing: (r.data, bool(r.flags & EXEC)) for r in tree.values() if r.flags & MAP}
-    mapped = Mapped(pack(files))
+    mapped = Mapped(pack(files), control=tree.control)
     for i, r in tree.items():
         if r.flags & MAP:
             require(mapped.flags[r.backing] & ~ZIP == r.flags & ~ZIP, 'changed extent flags')
@@ -503,8 +519,13 @@ def repack(old, old_first, catalogue, base, tree):
     return flash, first
 
 
-def migrate(old, old_first, previous, base, seed, startup, projects, retire, edits):
+def migrate(old, old_first, previous, base, seed, startup, projects, retire, edits, control_source=None):
     catalogue = isinstance(previous, Mapped)
+    installed = catalogue and previous.control
+    require(not installed or seed.control, 'cannot downgrade Control firmware')
+    if seed.control and not installed:
+        require(startup is not None and control_source is not None,
+                'Control conversion requires --startup and --control-source')
     if catalogue:
         tree = read(old, old_first, previous, seed=seed)
     else:
@@ -520,6 +541,18 @@ def migrate(old, old_first, previous, base, seed, startup, projects, retire, edi
         i = tree.find('startup.fs')
         with startup.open('rb') as f:
             tree[i] = replace(tree[i], data=f.read(1640))
+    if control_source is not None:
+        import control_forth
+        program = control_forth.compile_device(control_source.read_text(encoding='ascii'))
+        if installed:
+            i = next(i for i, row in tree.items() if row.backing == CONTROL)
+            tree[i] = replace(tree[i], data=program)
+        else:
+            name = text(u.startup_names(tree[tree.find('startup.fs')].data, control=True)[-1])
+            i = next((i for i in range(42, 170) if i not in tree), None)
+            require(i, 'catalogue full')
+            tree[i] = Node(name, tree[tree.find('startup.fs')].parent, CONTROL, MAP, program)
+            tree.control = True
     for slot, expected in (retire or {}).items():
         require(1 <= slot <= 32, 'invalid project slot')
         row = tree.roles()[slot]

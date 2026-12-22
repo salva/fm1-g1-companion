@@ -32,6 +32,7 @@ NAME_MASK = (1 << 60) - 1
 INIT_MARKER = b'G1INIT01'
 KERNEL_MARKER = b'G1KERN01'
 CAT_MARKER = b'G1CAT001'
+CONTROL_MARKER = b'G1CTL001'+CAT_MARKER
 STARTUP = (1 << 60) | sounds.packed_name('startup.fs')
 GFX_ENTRY = struct.Struct('<QIIII')
 OWNERS = (*sounds.ENGINES, 'moon')
@@ -113,6 +114,11 @@ def system_files(flash, meta):
 def is_catalogue(app):
     end = 0x120+word(app, 40)
     return end >= 0x128 and app[end-8:end] == CAT_MARKER
+
+
+def is_control(app):
+    end = 0x120+word(app, 40)
+    return end >= 0x130 and app[end-16:end] == CONTROL_MARKER
 
 
 def kernel_offset(app):
@@ -294,7 +300,7 @@ def gfx_tail(app):
 def gfx_profile(app, volume):
     if is_catalogue(app):
         require(c4 is not None, 'C4 needs the offline Companion tools')
-        return c4.Mapped(volume)
+        return c4.Mapped(volume, control=is_control(app))
     files = gfx_files(volume)
     pos = 0x120+word(app, 40)-len(volume)
     files.kernel = kernel_offset(app) is not None
@@ -304,19 +310,28 @@ def gfx_profile(app, volume):
     return files
 
 
-def startup_names(source):
+def startup_names(source, *, control=False, program=None):
     """Run the firmware parser without assuming physical names are visible."""
     require(0 < len(source) < 1640, 'invalid startup.fs size')
     checker = G1/'tools/check_startup.c'
     with tempfile.TemporaryDirectory(dir=os.getenv('G1_TEMP')) as temp:
         exe = G1/'tools/check-startup'
-        if not exe.is_file():
+        if control:
+            import control_forth
+            exe = Path(temp)/'check_control'
+            (Path(temp)/'control_abi.h').write_text(control_forth.device_header(), encoding='ascii')
+            subprocess.run(['cc', '-O2', '-DG1_CTL_VM=1', '-I', temp, checker, '-o', exe], check=True)
+            if program is not None:
+                require(subprocess.run([exe, 'verify'], input=program).returncode == 0,
+                        'invalid CTL1 program')
+        elif not exe.is_file():
             require(checker.is_file(), 'missing G1 startup checker')
             exe = Path(temp)/'check_startup'
             subprocess.run(['cc', '-O2', checker, '-o', exe], check=True)
         result = subprocess.run([exe], input=source, stdout=subprocess.PIPE)
-    require(result.returncode == 0 and len(result.stdout) == 38*8, 'invalid startup.fs')
-    return struct.unpack('<38Q', result.stdout)
+    count = 39 if control else 38
+    require(result.returncode == 0 and len(result.stdout) == count*8, 'invalid startup.fs')
+    return struct.unpack(f'<{count}Q', result.stdout)
 
 
 def check_startup(source):
@@ -636,10 +651,12 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
 
 
 def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None, retire=None,
-            edits=None):
+            edits=None, control_source=None):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
+    require(control_source is None or getattr(lib, 'control', False),
+            '--control-source requires Control firmware')
     gfx = isinstance(lib, dict)
     old_first = None
     old_gfx = None
@@ -653,7 +670,7 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
         previous = gfx_profile(app, old_gfx)
         require(previous.startup, 'G1C4 requires I4/K4/C4')
         flash, first, count = c4.migrate(old, old_first, previous, base, lib, startup,
-                                         projects, retire, edits)
+                                         projects, retire, edits, control_source)
         return receipt(old, flash, first, count, loader, product)
     require(edits is None, 'edits require G1C4')
     if gfx and lib.kernel:
@@ -853,7 +870,8 @@ def run(args):
         else:
             subprocess.run([cli, 'dump', before], check=True)
         edits = c4.batch(args.batch) if args.command == 'edit' else None
-        raw = prepare(before, args.firmware, args.replace_sounds, args.startup, edits=edits)
+        raw = prepare(before, args.firmware, args.replace_sounds, args.startup, edits=edits,
+                      control_source=vars(args).get('control_source'))
         persist(package, job_envelope(raw))
         for folder in (job, job.parent):
             fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -901,6 +919,8 @@ def main():
             sub.add_argument('firmware', type=Path)
             if name != 'update':
                 sub.add_argument('backup', type=Path)
+                if c4:
+                    sub.add_argument('--control-source', type=Path, help='compile a Control Forth program')
             if name == 'edit':
                 sub.add_argument('batch', type=Path)
                 sub.set_defaults(replace_sounds=False)
