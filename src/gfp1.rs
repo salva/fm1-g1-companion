@@ -70,10 +70,10 @@ fn page_crc(page: &[u8]) -> u32 {
     crc.finalize()
 }
 
-// Firmware quarantines a single interrupted first-use header if the rest
+// Firmware quarantines interrupted first-use headers if the rest
 // of the sector is erased and the programmed prefix matches exactly.
 fn torn_header(sector: &[u8], physical: usize) -> bool {
-    if !sector.starts_with(b"G1FS") || !blank(&sector[28..]) {
+    if sector[0] != b'G' || !blank(&sector[28..]) {
         return false;
     }
     let mut expected = [255; 256];
@@ -360,7 +360,6 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
     );
     let sectors = sectors(bytes, map)?;
     let mut epochs = vec![0; sectors.len()];
-    let mut quarantined = false;
     let mut reclaim: Option<(usize, &[u8])> = None;
     let mut roots: BTreeMap<u64, &[u8]> = BTreeMap::new();
     let mut fragments = Fragments::new();
@@ -378,10 +377,9 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
         );
         if !ours || word(sector, 24) != physical as u32 || page_crc(sector) != word(sector, 20) {
             ensure!(
-                !quarantined && torn_header(sector, physical),
+                torn_header(sector, physical),
                 "Sector GFP1 inválido: {physical:#x}"
             );
-            quarantined = true;
             continue;
         }
         let epoch = id(sector, 8);
@@ -573,6 +571,26 @@ mod tests {
         gfx[16..20].copy_from_slice(&crc.to_le_bytes());
         sdk_map(gfx, start);
         (bytes, start)
+    }
+
+    #[test]
+    fn interrupted_sector_opens_never_hide_records() {
+        let (mut bytes, _) = kernel(0x49a84, 8192);
+        for n in 1..28 {
+            let physical = 0x50 + n;
+            let mut h = [255; 256];
+            h[..8].copy_from_slice(b"G1FSGFP1");
+            h[8..16].copy_from_slice(&(n as u64).to_le_bytes());
+            h[16..20].fill(0);
+            h[24..28].copy_from_slice(&(physical as u32).to_le_bytes());
+            let crc = page_crc(&h);
+            h[20..24].copy_from_slice(&crc.to_le_bytes());
+            let off = physical * 4096;
+            bytes[off..off+n].copy_from_slice(&h[..n]);
+        }
+        assert!(files(&bytes, 4).is_ok());
+        bytes[0x51100] = 0;
+        assert!(files(&bytes, 4).is_err());
     }
 
     #[test]
