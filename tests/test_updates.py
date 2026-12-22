@@ -205,6 +205,25 @@ class Startup(unittest.TestCase):
 
 
 class Migration(unittest.TestCase):
+    def test_retire_checks_content_and_keeps_shared_work(self):
+        song = b'G1W1'+bytes(4000)
+        pages = list(updates.resource_pages(18, song, 50))
+        work = bytearray(pages[-1])
+        struct.pack_into('<Q', work, 8, 99)
+        struct.pack_into('<H', work, 18, 0)
+        pages.append(updates.seal(work))
+        with patch.object(sounds, 'read_records', return_value=b''.join(pages)):
+            def retire(expected):
+                return updates.compact(b'', 113, 113, {0:song,18:song}, original=b'',
+                                       named=True, retire=expected)
+            for expected in ({0:song}, {19:song}, {18:song+b'x'}):
+                with self.assertRaisesRegex(ValueError, 'changed or missing'):
+                    retire(expected)
+            data = b''.join(retire({18:song}).values())
+            self.assertEqual(data.count(b'G1PG\x02'), 1)
+            for page in pages[:-2]:
+                self.assertIn(page, data)
+
     def test_import_only_free_numbered_projects(self):
         work = struct.pack('<4sII', b'G1W1', 3344, 0) + bytes(3344)
         with patch.object(sounds, 'read_records', return_value=b''):

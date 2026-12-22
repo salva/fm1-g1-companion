@@ -479,15 +479,19 @@ def startup_root(page):
 
 
 def without_startup(pages):
+    return without_roots(pages, startup_root)
+
+
+def without_roots(pages, remove):
     # DATA is keyed by chunk revision, not filename. Copies can share chunks.
-    kept = [p for p in pages if not startup_root(p)]
+    kept = [p for p in pages if not remove(p)]
     referenced = {p[i:i+8] for p in kept if p[:5] == b'G1PG\x02'
                   for i in range(88, 88+11*p[32], 11)}
     return [p for p in kept if p[:5] != b'G1PG\x01' or p[8:16] in referenced]
 
 
 def compact(old, old_first, first, files, *, original, fresh=False, named=False,
-            startup=None, preserve_startup=False, projects=None):
+            startup=None, preserve_startup=False, projects=None, retire=None):
     live = b'' if fresh else sounds.read_records(old, old_first, 'pages')
     sectors = [*range(first, 0xe0), *range(0xe5, 0xff)]
     wear, pages, epoch = {}, [], 0
@@ -517,6 +521,16 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
         require(len(roots) == 1 and roots[0][32] == 1 and struct.unpack_from('<Q', roots[0], 40)[0] == STARTUP,
                 'invalid startup.fs flags or fragments; supply --startup')
     require(sum(k >= 35 for k in files) <= 29, 'G1FS journal exceeds 29 dynamic names')
+    if retire:
+        # Compare the complete prior project, never delete by slot alone.
+        for slot, expected in retire.items():
+            require(named and not fresh and 1 <= slot <= 32 and slot in files
+                    and files[slot] == expected, f'project changed or missing: {slot}')
+        names = {sounds.packed_name(sounds.default_name(k)) for k in retire}
+        pages = without_roots(pages, lambda p: p[:5] == b'G1PG\x02' and
+                              (struct.unpack_from('<Q', root_format(p, True), 40)[0] & NAME_MASK) in names)
+        for slot in retire:
+            del files[slot]
     for slot, song in sorted((projects or {}).items()):
         require(named and not fresh and 1 <= slot <= 32 and slot not in files,
                 f'project slot unavailable: {slot}')
@@ -562,7 +576,7 @@ def compact(old, old_first, first, files, *, original, fresh=False, named=False,
     return result
 
 
-def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None):
+def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=None, retire=None):
     old, meta = snapshot_data(snapshot)
     fresh = meta is None
     base, loader, product, first, lib, named = template(update)
@@ -619,12 +633,12 @@ def prepare(snapshot, update, replace_sounds=False, startup=None, *, projects=No
         require(startup is None, '--startup requires G1I4 firmware')
     flash = bytearray(old)
     flash[0x4000:first*4096] = base[0x4000:first*4096]
-    if projects:
+    if projects or retire:
         require(installed and first == old_first and flash[:first*4096] == old[:first*4096]
                 and replacement is None, 'project import requires the installed G1I4 build')
     sectors = compact(source, old_first, first, files, original=old, fresh=fresh,
                       named=named, startup=replacement, preserve_startup=installed and startup is None,
-                      projects=projects)
+                      projects=projects, retire=retire)
     for s, sector in sectors.items():
         flash[s*4096:(s+1)*4096] = sector
     for key, work in files.items():
