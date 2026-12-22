@@ -13,11 +13,7 @@ String _date(dynamic value) {
   return value is String ? value : 'Desconocida';
 }
 
-String _status(Json row) => row['error'] != null
-    ? 'Dañada'
-    : row['origen'] == 'Sin referencia externa'
-    ? 'Local sin referencia'
-    : 'Verificada';
+String _status(Json row) => row['error'] != null ? 'Dañada' : 'Verificada';
 
 List<Json> filterTakes(
   List<Json> rows, {
@@ -66,7 +62,7 @@ String takeDetails(Json row) {
       'No verificada · ${row["error"]}'
     else ...[
       '${row["nombre"]} · ${row["tipo"]} · ${row["origen"]}',
-      '${row["alcance"] ?? "Proyecto autónomo"} · ${row["perfil"] ?? "H1"}',
+      '${row["alcance"] ?? "Proyecto autónomo"} · ${row["perfil"] ?? "Perfil desconocido"}',
       'Captura: ${_date(row["captura"])}',
       'Importada: ${_date(row["importada"])}',
       '${_status(row)}: ${_date(row["verificada"])}',
@@ -79,8 +75,6 @@ String takeDetails(Json row) {
         '${info["no_disponible"]}'
       else if (info != null)
         '${info["modo"]} · ${info["bpm"]} BPM · ${info["compas"]} · ${info["duracion_segundos"]} s\nCapas: ${info["capas"]?.length} · Notas LOOP: ${info["notas_bucle"]} · STEP: ${info["notas_STEP"]}',
-      if (row['actual'] != null)
-        'Detalles técnicos · ${const JsonEncoder.withIndent("  ").convert(row["actual"])}',
       '${row["archivo"]}',
     ],
   ].join('\n');
@@ -280,7 +274,7 @@ class _CatalogState extends State<_Catalog> {
                     ),
                   if (image)
                     const Text(
-                      'Paquete: cancion.mid y cancion.wav del modo activo · loop.mid y loop.syx del bucle bruto.',
+                      'Paquete: cancion.mid y cancion.wav del modo activo · loop.mid del bucle.',
                     ),
                 ],
               ],
@@ -316,11 +310,6 @@ class _CatalogState extends State<_Catalog> {
               child: const Text('Extraer paquete'),
             ),
           ],
-          if (r['musica'] == 'Parcial')
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'partial'),
-              child: const Text('Extraer componentes'),
-            ),
           if (sound)
             FilledButton(
               onPressed: () => Navigator.pop(ctx, 'open'),
@@ -371,11 +360,7 @@ class _CatalogState extends State<_Catalog> {
       message = 'Copia privada reabierta y verificada: $path';
       return;
     }
-    message = await run(
-      action == 'partial'
-          ? ['songs', 'extract', checked['archivo'], 'actual', path]
-          : [action, checked['archivo'], path],
-    );
+    message = await run([action, checked["archivo"], path]);
   }
 
   Future<void> compareSelected({
@@ -410,13 +395,10 @@ class _CatalogState extends State<_Catalog> {
         context,
         'Comparar imágenes',
         [
-          data['identicas'] == true
-              ? 'Idénticas'
-              : 'Discrepancia · estabilidad pendiente',
+          data['identicas'] == true ? 'Idénticas' : 'discrepancia',
           '${data["bytes_distintos"]} bytes distintos',
           if (other != null)
             'Segundo archivo frente a A: ${data["segundo_soporte"] == true ? "idéntico" : "discrepancia"}',
-          'Primera copia: se necesitan dos lecturas físicas independientes sin arranque intermedio y otra copia verificada en un segundo soporte. No se puede confirmar su independencia ni el estado de RAM desde estos archivos.',
           'A · ${takeDetails(a)}',
           'B · ${takeDetails(b)}',
         ].join('\n'),
@@ -537,10 +519,9 @@ class _CatalogState extends State<_Catalog> {
                     collections,
                     (s) => collection = s,
                   ),
-                  filter('Tipo', type, ['bin', 'zip', 'json'], (s) => type = s),
+                  filter('Tipo', type, ['zip', 'json'], (s) => type = s),
                   filter('Estado', status, [
                     'Verificada',
-                    'Local sin referencia',
                     'Dañada',
                   ], (s) => status = s),
                   TextButton(

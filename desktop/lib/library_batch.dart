@@ -3,20 +3,11 @@ part of 'library.dart';
 Future<void> _import(BuildContext context, String root) async {
   final files = await openFiles(
     acceptedTypeGroups: const [
-      XTypeGroup(
-        label: 'Tomas y proyectos',
-        extensions: ['bin', 'zip', 'json'],
-      ),
+      XTypeGroup(label: 'Tomas y proyectos', extensions: ['zip', 'json']),
     ],
   );
   if (files.isEmpty || !context.mounted) return;
   final paths = files.map((f) => f.path).toSet();
-  // An explicitly selected adjacent JSON belongs to the BIN, not a second project.
-  paths.removeWhere(
-    (p) =>
-        p.endsWith('.json') &&
-        paths.contains('${p.substring(0, p.length - 5)}.bin'),
-  );
   await showDialog<void>(
     context: context,
     barrierDismissible: false,
@@ -27,12 +18,8 @@ Future<void> _import(BuildContext context, String root) async {
 class _Entry {
   _Entry(this.source, this.request);
   final String source, request;
-  String? metadata, adjacent, error, result;
+  String? error, result;
   Json? preview;
-  List<String> get args => [
-    source,
-    if (metadata != null) ...['--metadata', metadata!],
-  ];
 }
 
 class _Batch extends StatefulWidget {
@@ -48,7 +35,7 @@ class _BatchState extends State<_Batch> {
     for (final (index, path) in widget.paths.indexed)
       _Entry(path, '${DateTime.now().microsecondsSinceEpoch}-$pid-$index'),
   ];
-  String collection = 'FM-1', message = '';
+  String collection = 'G1', message = '';
   bool busy = true, stop = false;
   File? cancel;
   Set<String> known = {};
@@ -76,19 +63,14 @@ class _BatchState extends State<_Batch> {
         e.preview = null;
         e.error = null;
         try {
-          if (e.source.endsWith('.bin')) {
-            final file = File(
-              '${e.source.substring(0, e.source.length - 4)}.json',
-            );
-            e.adjacent = await file.exists() ? file.path : 'ausente';
-          }
-          e.preview = jsonDecode(await run(['library', 'preview', ...e.args]));
+          e.preview = jsonDecode(await run(['library', 'preview', e.source]));
         } catch (error) {
           e.error = '$error';
         }
         if (mounted) setState(() {});
       }
-      message = 'Revisa destino, pares y duplicados. Cada ocasión tendrá su propio ID.';
+      message =
+          'Revisa destino y duplicados. Cada ocasión tendrá su propio ID.';
     } catch (error) {
       message = '$error';
     } finally {
@@ -104,7 +86,7 @@ class _BatchState extends State<_Batch> {
     });
     Directory? temp;
     try {
-      temp = await Directory.systemTemp.createTemp('fm1-batch-');
+      temp = await Directory.systemTemp.createTemp('g1-batch-');
       cancel = File('${temp.path}/cancel');
       for (final e in entries) {
         if (stop || !mounted) break;
@@ -120,7 +102,7 @@ class _BatchState extends State<_Batch> {
               'take',
               widget.root,
               collection.trim(),
-              ...e.args,
+              e.source,
               '--expected',
               e.preview!['expected'],
               '--request',
@@ -146,17 +128,6 @@ class _BatchState extends State<_Batch> {
       if (mounted) setState(() => busy = false);
       if (temp != null) await temp.delete(recursive: true);
     }
-  }
-
-  Future<void> associate(_Entry e) async {
-    final f = await openFile(
-      acceptedTypeGroups: const [
-        XTypeGroup(label: 'Metadatos', extensions: ['json']),
-      ],
-    );
-    if (f == null || !mounted) return;
-    e.metadata = f.path;
-    await preview([e]);
   }
 
   @override
@@ -193,10 +164,6 @@ class _BatchState extends State<_Batch> {
                         title: Text(e.source),
                         subtitle: Text(
                           [
-                            if (e.source.endsWith('.bin'))
-                              'JSON: ${e.metadata ?? e.adjacent ?? "comprobando…"}',
-                            if (e.preview?['referencia'] == false)
-                              'Sin referencia externa',
                             if (e.preview != null &&
                                 !seen.add(e.preview!['sha256']))
                               'Contenido repetido',
@@ -209,12 +176,6 @@ class _BatchState extends State<_Batch> {
                             e.result ?? e.error ?? 'Pendiente',
                           ].join(' · '),
                         ),
-                        trailing: e.source.endsWith('.bin') && e.result == null
-                            ? TextButton(
-                                onPressed: busy ? null : () => associate(e),
-                                child: const Text('Elegir JSON'),
-                              )
-                            : null,
                       ),
                   ],
                 ),

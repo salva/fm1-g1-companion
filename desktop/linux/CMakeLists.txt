@@ -4,10 +4,10 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "fm1_companion")
+set(BINARY_NAME "g1_companion")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
-set(APPLICATION_ID "local.fm1.fm1_companion")
+set(APPLICATION_ID "local.g1.g1_companion")
 
 # Explicitly opt in to modern CMake behaviors to avoid warnings with recent
 # versions of CMake.
@@ -93,8 +93,9 @@ set(INSTALL_BUNDLE_LIB_DIR "${CMAKE_INSTALL_PREFIX}/lib")
 
 install(TARGETS ${BINARY_NAME} RUNTIME DESTINATION "${CMAKE_INSTALL_PREFIX}"
   COMPONENT Runtime)
-install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/fm1-h1"
+install(PROGRAMS "${CMAKE_CURRENT_SOURCE_DIR}/../../target/release/g1-core"
   DESTINATION "${CMAKE_INSTALL_PREFIX}" COMPONENT Runtime)
+include("${CMAKE_CURRENT_SOURCE_DIR}/../../desktop_updates.cmake")
 
 install(FILES "${FLUTTER_ICU_DATA_FILE}" DESTINATION "${INSTALL_BUNDLE_DATA_DIR}"
   COMPONENT Runtime)

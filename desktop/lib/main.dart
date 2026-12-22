@@ -16,7 +16,7 @@ import 'history.dart';
 import 'delivery.dart';
 import 'help.dart';
 import 'transport.dart';
-import 'legacy.dart';
+import 'updates.dart';
 
 void main(List<String> args) => runApp(
   MaterialApp(
@@ -30,9 +30,15 @@ void main(List<String> args) => runApp(
 );
 
 class Studio extends StatefulWidget {
-  const Studio(this.initial, {super.key, this.openSession});
+  const Studio(
+    this.initial, {
+    super.key,
+    this.openSession,
+    this.chooseUpdate = FirmwareUpdate.choose,
+  });
   final String? initial;
   final Session? openSession;
+  final Future<FirmwareUpdate?> Function({required bool resume}) chooseUpdate;
   @override
   State<Studio> createState() => _StudioState();
 }
@@ -41,6 +47,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Session? session;
   final transport = Transport();
   CaptureJob? job;
+  FirmwareUpdate? updating;
   Process? exporting;
   bool cancellingExport = false;
   bool busy = false;
@@ -59,6 +66,10 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
+    if (updating != null) {
+      message('Actualización en curso. Espera al resultado antes de cerrar.');
+      return AppExitResponse.cancel;
+    }
     if (exporting != null) {
       message('Espera al resultado o cancela la exportación antes de cerrar.');
       return AppExitResponse.cancel;
@@ -179,10 +190,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
   Future<void> choose() async {
     final f = await openFile(
       acceptedTypeGroups: const [
-        XTypeGroup(
-          label: 'Canción o copia',
-          extensions: ['json', 'zip', 'bin'],
-        ),
+        XTypeGroup(label: 'Canción o copia', extensions: ['json', 'zip']),
       ],
     );
     if (f != null) await load(f.path);
@@ -271,6 +279,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     final info = jsonDecode(await run(['info', '--exact', '--port=$port']));
     if (!mounted) return;
     final compatible =
+        info['firmware'] == 'G1' &&
+        const [2, 3, 4].contains(info['map']) &&
         info['flash_read'] == true &&
         info['protocol'] == 1 &&
         info['size'] == 1048576 &&
@@ -287,7 +297,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
               if (compatible)
                 'Sólo lectura · 1 MiB. Detén la interpretación y espera al autoguardado. Se lee lo guardado; no podemos confirmar cambios en memoria.'
               else
-                firstBackupGuide,
+                'Se requiere G1 con mapa 2, 3 o 4 y lectura completa por USB-MIDI.',
             ].join('\n\n'),
           ),
         ),
@@ -373,27 +383,28 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
     if (open == true) await load(task.ready ? task.json : task.zip);
   }
 
-  Future<void> simulateSong() async {
-    final s = session!;
-    final path = await pickBackup(
-      'Copia previa G1 · Simular sin escribir',
-      zipOnly: true,
-    );
-    if (path == null) return;
-    await s.check(s.index);
-    final result = jsonDecode(await run(['simulate-song', path, s.path]));
-    final changes = (result['cambios'] as Json).entries
-        .where((e) => e.value == true)
-        .map((e) => e.key);
+  Future<void> updateFirmware({required bool resume}) async {
+    final task = await widget.chooseUpdate(resume: resume);
+    if (task == null || !mounted) return;
+    if (await task.confirm(context) != true || !mounted) return;
+    setState(() => updating = task);
+    try {
+      await task.start(() {
+        if (mounted) setState(() {});
+      });
+    } finally {
+      if (mounted) setState(() => updating = null);
+    }
     if (!mounted) return;
+    if (!task.verified) incident = 'update';
     await report(
       context,
-      'Sólo simulación · Canción r${s.index + 1}',
+      task.verified
+          ? 'Actualización verificada'
+          : 'Actualización sin confirmar',
       [
-        '${result["bytes_distintos"]} bytes distintos · ${result["sectores"].length} sectores',
-        'Cambios: ${changes.isEmpty ? "ninguno" : changes.join(", ")}',
-        'Se preservan: ${result["preservados"].join(", ")}',
-        'Se ha comprobado la selección en memoria. No se envían datos al FM-1.',
+        task.details,
+        if (!task.verified) 'Conserva la carpeta y revisa el registro. Si se interrumpió la instalación, usa «Reanudar actualización» con la misma unidad y carpeta.',
       ].join('\n\n'),
     );
   }
@@ -462,7 +473,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                       const SizedBox(width: 8),
                       const Expanded(
                         child: Text(
-                          'FM-1 Companion',
+                          'G1 Companion',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.bold,
@@ -484,10 +495,8 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                             'Recuperar capturas',
                             'Añadir copia',
                             'Verificar copia',
-                            'Inspeccionar bucle H1 (.syx)',
-                            'Simular restauración',
-                            if (s != null) 'Simular sólo canción',
-                            'Primera copia de H1',
+                            'Actualizar firmware G1',
+                            'Reanudar actualización',
                             'Diagnóstico',
                             'Créditos',
                           ])
@@ -511,24 +520,16 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                               await collect(context);
                             case 'Verificar copia':
                               await verify(context);
-                            case 'Inspeccionar bucle H1 (.syx)':
-                              await inspectLegacy(context);
-                            case 'Simular restauración':
-                              await compare(context);
-                            case 'Simular sólo canción':
-                              await simulateSong();
-                            case 'Primera copia de H1':
-                              await report(
-                                context,
-                                'Preservación inicial',
-                                preservationGuide,
-                              );
+                            case 'Actualizar firmware G1':
+                              await updateFirmware(resume: false);
+                            case 'Reanudar actualización':
+                              await updateFirmware(resume: true);
                             case 'Diagnóstico':
                               await showDiagnostic(context, s, incident);
                             case 'Créditos':
                               final text = await run(['credits']);
                               if (context.mounted) {
-                                await report(context, 'Motor H1', text);
+                                await report(context, 'Motor G1', text);
                               }
                           }
                         }),
@@ -584,7 +585,29 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                       ),
                   ],
                 ),
-              if (s == null)
+              if (updating case final task?)
+                Expanded(
+                  child: Center(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Text(
+                            'Actualizando G1 · No desconectes el dispositivo',
+                          ),
+                          const SizedBox(height: 12),
+                          Semantics(
+                            liveRegion: true,
+                            label: task.status,
+                            child: SelectableText(task.details),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                )
+              else if (s == null)
                 Expanded(
                   child: Center(
                     child: SingleChildScrollView(
@@ -596,9 +619,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                             'Abre una canción o descarga tu FM-1',
                             style: TextStyle(fontSize: 24),
                           ),
-                          const Text(
-                            'Proyecto JSON  ·  Copia ZIP  ·  Imagen BIN',
-                          ),
+                          const Text('Proyecto G1W1 JSON  ·  Copia G1 ZIP'),
                           OutlinedButton.icon(
                             onPressed: busy ? null : () => work(recover),
                             icon: const Icon(Icons.history),
@@ -649,7 +670,7 @@ class _StudioState extends State<Studio> with WidgetsBindingObserver {
                                   ),
                                 ),
                                 Text(
-                                  '${s.info["modo"]} · ${s.info["bpm"]} BPM · ${s.info["compas"]} · H1',
+                                  '${s.info["modo"]} · ${s.info["bpm"]} BPM · ${s.info["compas"]} · G1W1',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(color: Colors.white70),

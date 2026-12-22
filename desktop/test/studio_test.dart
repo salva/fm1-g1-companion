@@ -6,14 +6,14 @@ import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fm1_companion/main.dart' as app;
-import 'package:fm1_companion/help.dart';
+import 'package:g1_companion/main.dart' as app;
+import 'package:g1_companion/help.dart';
 
 import 'editor_test.dart' show Fixture;
 
 void main() {
-  final demo = Platform.environment['FM1_TEST_PROJECT'];
-  final binary = Platform.environment['FM1_TEST_CLI'];
+  final demo = Platform.environment['G1_TEST_PROJECT'];
+  final binary = Platform.environment['G1_TEST_CLI'];
   testWidgets(
     'reference project in full studio: five tracks, four views and no edits',
     (tester) async {
@@ -44,7 +44,7 @@ void main() {
       ]) {
         await tester.tap(find.text(view));
         await tester.pumpAndSettle();
-        if (Platform.environment['FM1_TEST_SCREENSHOTS']
+        if (Platform.environment['G1_TEST_SCREENSHOTS']
             case final String folder) {
           final boundary =
               key.currentContext!.findRenderObject()! as RenderRepaintBoundary;
@@ -88,7 +88,7 @@ void main() {
           ],
         },
         'delivery': {
-          'engine': '144e131',
+          'engine': 'G1W1',
           'pcm_bytes': 2116800,
           'wav_supported': true,
           'midi': <String, dynamic>{
@@ -125,6 +125,8 @@ void main() {
       await tester.tap(find.byTooltip('Biblioteca y copias'));
       await tester.pumpAndSettle();
       expect(find.text('Recuperar capturas'), findsOneWidget);
+      expect(find.text('Actualizar firmware G1'), findsOneWidget);
+      expect(find.text('Reanudar actualización'), findsOneWidget);
       expect(s.last, isNull);
       expect(s.command, isNull);
     },

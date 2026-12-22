@@ -2,10 +2,10 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/services.dart';
-import 'package:fm1_companion/knob.dart';
+import 'package:g1_companion/knob.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fm1_companion/editor.dart';
-import 'package:fm1_companion/session.dart';
+import 'package:g1_companion/editor.dart';
+import 'package:g1_companion/session.dart';
 
 class Fixture extends Session {
   Fixture() : super('demo.json', Directory.current) {

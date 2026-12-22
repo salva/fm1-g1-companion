@@ -9,14 +9,11 @@ import 'session.dart';
 part 'library_batch.dart';
 part 'library_catalog.dart';
 
-Future<String?> pickBackup(String label, {bool zipOnly = false}) async {
+Future<String?> pickBackup(String label) async {
   final file = await openFile(
     confirmButtonText: label,
-    acceptedTypeGroups: [
-      XTypeGroup(
-        label: 'Copia FM-1',
-        extensions: zipOnly ? ['zip'] : ['zip', 'bin'],
-      ),
+    acceptedTypeGroups: const [
+      XTypeGroup(label: 'Copia G1', extensions: ['zip']),
     ],
   );
   return file?.path;
@@ -51,31 +48,6 @@ Future<void> verify(BuildContext context) async {
   }
 }
 
-Future<void> compare(BuildContext context) async {
-  final current = await pickBackup('1 · Elegir captura actual', zipOnly: true);
-  if (current == null) return;
-  final backup = await pickBackup('2 · Elegir copia anterior', zipOnly: true);
-  if (backup == null) return;
-  final data = jsonDecode(await run(['simulate', current, backup]));
-  final sectors = data['sectores'] as List;
-  String song(Json info) =>
-      '${info["modo"]} · ${info["bpm"]} BPM · ${info["duracion_segundos"]} s';
-  if (context.mounted) {
-    await report(
-      context,
-      'Simulación local · Sin escritura',
-      [
-        'Actual: ${song(data["antes"])}',
-        'Con la copia: ${song(data["despues"])}',
-        '${sectors.length} sectores · ${data["bytes_distintos"]} bytes distintos',
-        for (final sector in sectors)
-          '${sector["region"]} · 0x${sector["inicio"].toRadixString(16)} · ${sector["bytes"]} bytes',
-        '\nIncluye los ajustes y los datos de usuario. No se envía nada al FM-1.',
-      ].join('\n'),
-    );
-  }
-}
-
 Future<void> collect(BuildContext context) async {
   final root = await getDirectoryPath(confirmButtonText: 'Elegir biblioteca');
   if (root == null || !context.mounted) return;
@@ -91,7 +63,7 @@ typedef MusicalComparison = Future<String?> Function(BuildContext, Json, Json);
 MusicalComparison compareTakeProjects(
   Future<String?> Function(BuildContext, String, String) compareProjects,
 ) => (context, a, b) async {
-  final temp = await Directory.systemTemp.createTemp('fm1-ab-');
+  final temp = await Directory.systemTemp.createTemp('g1-ab-');
   try {
     Future<String> project(Json row, String name) async {
       if (row['tipo'] == 'json') return row['archivo'];

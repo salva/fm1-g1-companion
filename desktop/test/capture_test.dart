@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fm1_companion/capture.dart';
+import 'package:g1_companion/capture.dart';
 
 const id = 'job-123456789012345678901234';
 String event(int seq, String kind, [Map<String, dynamic> data = const {}]) =>

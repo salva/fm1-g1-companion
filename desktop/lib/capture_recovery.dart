@@ -5,15 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'capture.dart';
 import 'session.dart';
 
-const firstBackupGuide = '''
-Primera copia · sin lectura completa G1
-
-Elige qué toma persistida quieres conservar. Si queda algo pendiente en RAM o no sabes si el acceso externo es seguro, detente. No fuerces el guardado, el reinicio ni la instalación de firmware.
-
-Sólo si ya validaste el acceso en un equipo de prueba: fuera de Companion, realiza dos lecturas físicas independientes sin arrancar entre ambas. Importa las dos, coteja los bytes de las imágenes y verifica otra copia en un segundo soporte. Si difieren o no puedes verificarlo, detente.
-
-El bucle parcial H1 (.syx, mediante «fm1 backup --port PUERTO») no sustituye la imagen. No contiene STEP, mezcla completa ni arreglo. Si falla el CRC, conserva el material aparte como no validado.''';
-
 const _labels = {
   'verified': 'Verificado',
   'pending': 'Durabilidad o verificación pendiente',

@@ -1,14 +1,14 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fm1_companion/library.dart';
-import 'package:fm1_companion/session.dart';
+import 'package:g1_companion/library.dart';
+import 'package:g1_companion/session.dart';
 
 void main() {
   final rows = <Json>[
     {
       'id': '1',
       'nombre': 'Bruma',
-      'tipo': 'bin',
-      'origen': 'Sin referencia externa',
+      'tipo': 'json',
+      'origen': 'Proyecto',
       'importada': 1704067200,
       'colecciones': ['Sesión'],
     },
@@ -38,8 +38,8 @@ void main() {
         filterTakes(
           rows,
           date: '2024-01',
-          status: 'Local sin referencia',
-          type: 'bin',
+          status: 'Verificada',
+          type: 'json',
         ).single['id'],
         '1',
       );

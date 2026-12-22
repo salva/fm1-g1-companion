@@ -4,9 +4,9 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fm1_companion/h1_audio.dart';
-import 'package:fm1_companion/session.dart';
-import 'package:fm1_companion/transport.dart';
+import 'package:g1_companion/g1_audio.dart';
+import 'package:g1_companion/session.dart';
+import 'package:g1_companion/transport.dart';
 import 'package:material_ui/material_ui.dart';
 
 Json info(int frames, {int pitch = 60}) => {
@@ -168,7 +168,7 @@ void main() {
   test(
     'seek sends exact packed samples, A → B failure → A re-renders',
     () async {
-      final dir = await Directory.systemTemp.createTemp('fm1-test-');
+      final dir = await Directory.systemTemp.createTemp('g1-test-');
       addTearDown(() => dir.delete(recursive: true));
       final calls = <String>[];
       final t = Transport(
@@ -204,7 +204,7 @@ void main() {
   );
 
   test(
-    'Linux aplay accepts packed 24-bit H1 on the ALSA null device',
+    'Linux aplay accepts packed 24-bit G1 on the ALSA null device',
     () async {
       final t = Transport(
         command: render,

@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-app="$(dirname "$0")/desktop/build/linux/x64/release/bundle/fm1_companion"
+app="$(dirname "$0")/desktop/build/linux/x64/release/bundle/g1_companion"
 if [ ! -x "$app" ]; then
     echo "Compila primero la aplicación siguiendo desktop/README.md" >&2
     exit 1

@@ -364,7 +364,7 @@ class _EditorState extends State<Editor> {
     final id = channel['id'];
     final row = (s.info['capas'] as List).firstWhere((c) => c['capa'] == id);
     if (!s.effectiveLayer(id)) {
-      return '${name(channel)} · H1 omite esta capa al cargar. Su Solo no se aplica.';
+      return '${name(channel)} · Capa omitida al cargar. Su Solo no se aplica.';
     }
     final parts = s.info['SONG']['capas_por_parte'] as List;
     final pass = song ? section : 1;
@@ -425,7 +425,7 @@ class _EditorState extends State<Editor> {
           ),
         ]),
         if (!s.effectiveLayer(id))
-          const Text('Sin eventos · H1 no aplica Solo ni Silencio')
+          const Text('Sin eventos · No se aplica Solo ni Silencio')
         else if (song || solo)
           Text(
             'Silencio sin efecto · ${solo ? "Solo" : "SONG"}',

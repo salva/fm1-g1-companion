@@ -1,16 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fm1_companion/delivery.dart';
-import 'package:fm1_companion/session.dart';
+import 'package:g1_companion/delivery.dart';
+import 'package:g1_companion/session.dart';
 
 void main() {
-  final demo = Platform.environment['FM1_TEST_PROJECT'];
-  final exe = Platform.environment['FM1_TEST_CLI'];
+  final demo = Platform.environment['G1_TEST_PROJECT'];
+  final exe = Platform.environment['G1_TEST_CLI'];
   test(
     'real CLI: preserve source, branch, reopen, export and detect truncation',
     () async {
-      final dir = await Directory.systemTemp.createTemp('fm1-e2e-');
+      final dir = await Directory.systemTemp.createTemp('g1-e2e-');
       addTearDown(() => dir.delete(recursive: true));
       Future<String> invoke(List<String> args) async {
         final result = await Process.run(exe!, args);
@@ -21,6 +22,10 @@ void main() {
       final source = await Session.fingerprint(demo!);
       final s = Session(demo, dir, invoke: invoke);
       await s.append('save', demo, []);
+      expect(
+        jsonDecode(await File(s.path).readAsString())['g1']['profile'],
+        'G1W1',
+      );
       expect(s.info['delivery']['midi']['attacks'], 329);
       await s.edit('sequence', ['--tempo', '125']);
       await s.jump(0);
@@ -46,7 +51,7 @@ void main() {
       expect(await Session.fingerprint(demo), source);
     },
     skip: demo == null || exe == null
-        ? 'Set FM1_TEST_CLI and FM1_TEST_PROJECT to run against the private reference'
+        ? 'Set G1_TEST_CLI and G1_TEST_PROJECT to run against the private reference'
         : false,
   );
 }

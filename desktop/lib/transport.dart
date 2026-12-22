@@ -5,7 +5,7 @@ import 'dart:math';
 
 import 'package:material_ui/material_ui.dart';
 
-import 'h1_audio.dart';
+import 'g1_audio.dart';
 import 'session.dart';
 
 part 'project_comparison.dart';
@@ -37,7 +37,7 @@ class Transport extends ChangeNotifier {
 
   final Future<String> Function(List<String>) command;
   final Future<Process> Function() open;
-  H1Audio? _audio;
+  G1Audio? _audio;
   String? _path;
   Playback? _playback;
   Timer? _timer;
@@ -140,7 +140,7 @@ class Transport extends ChangeNotifier {
     final from = range?.$1 ?? 0;
     if (_position >= end || _position < from) _position = from;
     final job = _playback = Playback(_position, end, range?.$1, open);
-    final audio = _audio ??= H1Audio(_path!, frames, command);
+    final audio = _audio ??= G1Audio(_path!, frames, command);
     _set(TransportState.preparing);
     var ready = false;
     try {
@@ -169,7 +169,7 @@ class Transport extends ChangeNotifier {
         TransportState.failed,
         ready
             ? 'Sin salida. Comprueba ALSA y aplay o exporta WAV. $e'
-            : 'No se pudo preparar el audio H1. $e',
+            : 'No se pudo preparar el audio G1. $e',
       );
     }
   }
@@ -348,7 +348,7 @@ class _RulerState extends State<_Ruler> {
     final t = widget.transport;
     return Tooltip(
       message:
-          'Buscar · Motor H1 144e131 · MASTER máximo sujeto al límite H1.\n'
+          'Buscar · G1 · MASTER máximo.\n'
           'Mezcla digital, sin altavoz ni cola extra.',
       child: Semantics(
         label: 'Posición de escucha',

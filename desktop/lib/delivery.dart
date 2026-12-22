@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import 'session.dart';
-import 'h1_audio.dart';
+import 'g1_audio.dart';
 
 Future<String?> chooseDelivery(
   BuildContext context,
@@ -15,7 +15,6 @@ Future<String?> chooseDelivery(
   final Json delivery = info['delivery'];
   final Json midi = delivery['midi'];
   final solo = s.solos.join(', ');
-  final String engine = delivery['engine'];
   return showDialog<String>(
     context: context,
     builder: (ctx) => AlertDialog(
@@ -27,13 +26,13 @@ Future<String?> chooseDelivery(
           [
             '${info["modo"]} · ${info["bpm"]} BPM · ${info["compas"]} · ${info["duracion_segundos"].toStringAsFixed(2)} s',
             if (project)
-              'JSON editable con LOOP, STEP, mezcla y ajustes musicales H1. Sin imagen de flash ni historial local.'
+              'JSON G1W1 editable con LOOP, STEP, mezcla y ajustes musicales. Sin imagen de flash ni historial local.'
             else ...[
               '${s.music["arrangement"]["enabled"] ? "SONG" : "Una vuelta"}${solo.isEmpty ? "" : " · Solo: $solo"}. Se exporta la revisión completa, sin recortar al intervalo de escucha.',
               'MIDI tipo 1 · 96 PPQ · ${midi["tracks"]} pistas musicales · ${midi["attacks"]} ataques. Sin timbres ni FX; el arpegiador puede sonar distinto.',
               'Reataques de tecla aún activa: ${midi["retriggers"]}. Eventos redondeados: ${midi["rounded_events"]}. Pistas que reutilizan canal: ${midi["reused_channels"]}.',
               if (delivery['wav_supported'])
-                'WAV · Motor H1 ${engine.substring(0, engine.length.clamp(0, 10))} · Estéreo 44,1 kHz / 24 bits · ${(delivery["pcm_bytes"] / 1048576).toStringAsFixed(2)} MiB de audio. MASTER máximo con límite H1, sin cola extra.'
+                'WAV · Estéreo 44,1 kHz / 24 bits · ${(delivery["pcm_bytes"] / 1048576).toStringAsFixed(2)} MiB de audio. MASTER máximo, sin cola extra.'
               else
                 'Supera el límite WAV de 4 GiB.',
             ],

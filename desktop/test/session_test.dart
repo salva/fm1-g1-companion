@@ -2,8 +2,8 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fm1_companion/session.dart';
-import 'package:fm1_companion/history.dart';
+import 'package:g1_companion/session.dart';
+import 'package:g1_companion/history.dart';
 
 void main() {
   late Directory root, dir;
@@ -24,7 +24,7 @@ void main() {
 
   setUp(() async {
     failInspect = false;
-    root = await Directory.systemTemp.createTemp('fm1-test');
+    root = await Directory.systemTemp.createTemp('g1-test');
     dir = await root.createTemp('session-');
     s = Session('demo.json', dir, invoke: invoke);
     await s.append('save', s.source, []);

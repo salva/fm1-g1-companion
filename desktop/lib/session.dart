@@ -5,7 +5,8 @@ import 'package:crypto/crypto.dart';
 
 typedef Json = Map<String, dynamic>;
 
-final cli = '${File(Platform.resolvedExecutable).parent.path}/fm1-h1';
+final bundle = File(Platform.resolvedExecutable).parent.path;
+final cli = '$bundle/g1-core';
 
 Future<String> run(List<String> args) async {
   final result = await Process.run(cli, args);
@@ -29,7 +30,7 @@ class Session {
       if (node['parent'] == index) i,
   ];
   static Directory get root =>
-      Directory('${Platform.environment['HOME']!}/.local/share/fm1-companion');
+      Directory('${Platform.environment['HOME']!}/.local/share/g1-companion');
   File get head => File('${dir.path}/session.v1');
   File get tree => File('${dir.path}/branches.v1');
   bool rebuilt = false;

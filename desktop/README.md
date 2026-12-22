@@ -1,4 +1,4 @@
-# FM-1 Companion · Linux
+# G1 Companion · Linux
 
 Compila primero el [núcleo con MIDI](../README.md#compilar-el-companion).
 Se ha probado con Flutter 3.50.3, Clang, CMake, Ninja, GTK 3 y `aplay`
@@ -9,26 +9,31 @@ flutter pub get
 flutter analyze
 flutter test
 flutter build linux --release
-build/linux/x64/release/bundle/fm1_companion
+build/linux/x64/release/bundle/g1_companion
 ```
 
-Puedes pasar la ruta de un proyecto JSON, una copia ZIP o una imagen BIN
-como argumento. Conserva todo el directorio `bundle`: incluye `fm1-h1`
-y el motor H1. Recompila el paquete después de cada cambio del núcleo.
+Puedes pasar la ruta de un proyecto JSON (`g1.profile` = `G1W1`) o una copia
+ZIP de G1 como argumento. Conserva todo el directorio `bundle`: incluye
+`g1-core` y el actualizador `g1-companion`. Recompila tras cambiar el núcleo.
 
 * **Descargar del FM-1**: selecciona el puerto para consultar el firmware.
   Elige sólo copia o copia + proyecto y una carpeta. Se vuelve a verificar
   el ZIP en disco antes de convertir la canción a JSON. Puedes cancelar
   la lectura y decidir al final si quieres abrir el resultado. Si se cierra
   la ventana, «Recuperar capturas» reconcilia los archivos sin tocar MIDI.
-* **Biblioteca y copias** (icono junto a Abrir): importa por lotes ZIP, BIN
+* **Biblioteca y copias** (icono junto a Abrir): importa por lotes ZIP
   o JSON a una [colección](../docs/CATALOG.md). Selecciona dos tomas para
-  comparar imágenes o escuchar A/B. Para probar sólo una revisión, abre
-  su proyecto y elige «Simular sólo canción» con el ZIP de origen.
-  «Inspeccionar bucle H1» abre `.syx` y exporta MIDI parcial.
-  Puedes verificar una copia suelta o simular en memoria la restauración
-  de los datos de usuario entre dos capturas G1 compatibles. La identidad
-  MIDI identifica la versión de firmware, no un número de serie.
+  comparar imágenes o escuchar A/B. «Verificar copia» comprueba un ZIP suelto.
+* **Actualizar firmware G1** (en Biblioteca y copias): elige el archivo
+  `.g1update` y dónde crear la carpeta de recuperación. Conecta sólo la
+  unidad de destino, espera al autoguardado y confirma. El actualizador
+  hace una copia, instala y verifica. No desconectes el equipo. La aplicación
+  bloquea el cierre durante la operación y registra el progreso y la ruta
+  de recuperación en `~/.local/share/g1-companion/updates/run-*/progress.log`.
+* **Reanudar actualización**: si se interrumpió la instalación, selecciona
+  la carpeta de recuperación original y confirma la escritura en la misma
+  unidad. Se reutiliza el paquete guardado; los cambios posteriores a la
+  copia pueden perderse.
 * **Arreglo**: selecciona una capa por nombre o pulsa una celda para cambiar
   su presencia en esa parte. Selecciona la cabecera para mover, duplicar
   o quitar la parte. Solo prevalece sobre SONG y este sobre Silencio.
@@ -59,15 +64,15 @@ y el motor H1. Recompila el paquete después de cada cambio del núcleo.
   Atajos: Ctrl+O abrir, Ctrl+S guardar copia, Ctrl+Z deshacer,
   Ctrl+Mayús+Z rehacer y espacio para reproducir/pausar fuera de controles.
 * **Revisiones**: cada apertura crea una sesión privada persistente en
-  `~/.local/share/fm1-companion/`. Historial → Ver carpeta permite recuperar sus
+  `~/.local/share/g1-companion/`. Historial → Ver carpeta permite recuperar sus
   JSON. Deshacer y rehacer recorren la sesión abierta. Usa **Guardar copia**
   para conservar una versión con nombre propio. Los destinos deben ser nuevos.
 
 La aplicación ejecuta el núcleo Rust en procesos locales sin servidor.
-No hay escritura al FM-1. Créditos del motor: `bundle/fm1-h1 credits`.
+Créditos del motor: `bundle/g1-core credits`.
 
 Para incluir el ensayo de la canción privada de referencia (120 BPM, 329
 ataques en SONG) al ejecutar `flutter test` desde `desktop/`, define
-`FM1_TEST_CLI="$PWD/../target/release/fm1-h1"` y
-`FM1_TEST_PROJECT="$PWD/../backups/g1-0.1.0/cancion.json"`. La prueba trabaja
+`G1_TEST_CLI="$PWD/../target/release/g1-core"` y
+`G1_TEST_PROJECT="/ruta/a/cancion.json"`. La prueba trabaja
 en una sesión temporal y comprueba la huella del original.

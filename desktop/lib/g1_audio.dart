@@ -10,7 +10,7 @@ const _stride = 6; // stereo, packed 24-bit PCM
 // Hound writes WAVE_FORMAT_EXTENSIBLE for 24-bit audio. Feeding aplay the
 // RIFF file directly can fail even when the device supports the PCM.
 Future<int> pcmOffset(RandomAccessFile file, int frames) async {
-  const invalid = FormatException('WAV H1 incompatible o incompleto');
+  const invalid = FormatException('WAV G1 incompatible o incompleto');
   final bytes = await file.read(68);
   if (bytes.length < 44) throw invalid;
   final view = ByteData.sublistView(bytes);
@@ -44,8 +44,8 @@ Future<int> pcmOffset(RandomAccessFile file, int frames) async {
   return header + 8;
 }
 
-class H1Audio {
-  H1Audio(this.path, this.frames, this.command);
+class G1Audio {
+  G1Audio(this.path, this.frames, this.command);
   final String path;
   final int frames;
   final Future<String> Function(List<String>) command;
@@ -55,7 +55,7 @@ class H1Audio {
   late final Future<(File, int)> rendered = _render();
 
   Future<(File, int)> _render() async {
-    final dir = _dir = await Directory.systemTemp.createTemp('fm1-audio-');
+    final dir = _dir = await Directory.systemTemp.createTemp('g1-audio-');
     final wav = File('${dir.path}/mix.wav');
     try {
       if (_disposed) throw StateError('Cancelado');
