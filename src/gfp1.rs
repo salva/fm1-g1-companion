@@ -288,6 +288,12 @@ pub fn files(bytes: &[u8], map: u64) -> Result<BTreeMap<u32, Vec<u8>>> {
         }
     }
     ensure!(high <= u64::MAX - 4096, "Secuencia GFP1 agotada");
+    // The device reserves 35 cache positions for application identities.
+    // Deleted names still occupy a position until offline compaction.
+    let app_slots = (0..35)
+        .filter(|&k| roots.contains_key(&(legacy(k) & NAME)))
+        .count();
+    ensure!(roots.len() - app_slots <= 29, "Demasiados nombres GFP1");
     if let Some((s, page)) = reclaim {
         let victim = word(page, 24) as usize;
         ensure!(
@@ -454,6 +460,24 @@ mod tests {
         assert!(files(&bytes, 3).unwrap().is_empty());
         deleted[47] |= 0x40;
         put(&mut bytes, 0xfb4, deleted);
+        assert!(files(&bytes, 3).is_err());
+    }
+
+    #[test]
+    fn deleted_names_count_against_mount_capacity() {
+        let mut bytes = volume(0xfb);
+        for s in [0xf9, 0xfa] {
+            let other = volume(s);
+            bytes[s*4096..s*4096+256].copy_from_slice(&other[s*4096..s*4096+256]);
+        }
+        for i in 0..30 {
+            let mut tomb = record(3, 10 + i as u64, 65535, 0);
+            tomb[40..48].copy_from_slice(&(1 + i as u64).to_le_bytes());
+            put(&mut bytes, 0xf91 + i / 14 * 16 + i % 14, tomb);
+            if i == 28 {
+                assert!(files(&bytes, 3).unwrap().is_empty());
+            }
+        }
         assert!(files(&bytes, 3).is_err());
     }
 
